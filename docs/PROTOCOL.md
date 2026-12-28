@@ -1,0 +1,146 @@
+# Control connection
+
+What HeatCut and the controller say to each other. The simulator speaks this protocol, and a
+real grblHAL board is meant to speak the same. Most of it is standard grblHAL. The parts marked
+**HeatCut** are not, and need a small plugin on a real board (grblHAL has hooks for unknown
+real-time bytes and unknown `$` commands). None of it has been tried on a real board yet.
+
+## Connection
+
+- Plain TCP, one client at a time. The simulator listens on `127.0.0.1:2323` by default.
+- Text lines ending in `\n` (`\r\n` is accepted). Lines are ASCII, at most 255 characters.
+- After connecting, the controller sends `GrblHAL 1.1f ['$' or '$HELP' for help]`.
+- A second client gets `[MSG:Err: controller already in use]` and is disconnected.
+- Each command line is answered by exactly one `ok` or `error:<code>`, in order. If there is
+  something to explain, a `[MSG:Err: ...]` line comes directly before the `error:` line.
+- `[MSG:...]`, `ALARM:<code>` and status reports can arrive at any time, also between a command
+  and its answer.
+- Closing the connection does not stop the machine by itself; the heartbeat rule below does.
+
+## Axes
+
+Always in the order X, Y, Z, A, in mm. The default mapping (`gcode_letters`) is X = `left_x`,
+Y = `right_z`, Z = `left_z`, A = `right_x`.
+
+## Real-time bytes
+
+Acted on at once, anywhere in the stream, never answered with `ok`. The bytes `?`, `!` and `~`
+must therefore not appear in uploaded files; strip comments before uploading.
+
+| Byte | Meaning |
+|---|---|
+| `?` or 0x80 | Send a status report |
+| `!` or 0x82 | Pause: slow down along the path, then apply `pause_power_fraction` |
+| `~` or 0x81 | Resume: reheat for `reheat_time`, then continue on the same path |
+| 0x18 | Reset: stop at once, heater off, drop the job. Homing is always required afterwards |
+| 0x19 | Stop: heater off, slow down along the path, drop the job. Position is kept |
+| 0x85 | Cancel a jog. Position is kept |
+| 0x9F | Emergency stop: stop at once, heater off, alarm 10. Leave it with 0x18 |
+| 0xC0 | **HeatCut** heartbeat |
+
+## Heartbeat (HeatCut)
+
+Send 0xC0 at least three times per `heater.link_timeout` (default 1 s, always real time, also
+when the simulator runs faster). Only this byte counts; status requests do not. If it is missing
+while a job is active, the controller pauses the job, which turns the heater off. If it is
+missing while the heater is on manually, the heater is turned off. It never resumes by itself.
+
+## Lines
+
+| Line | Meaning |
+|---|---|
+| `$I` | Information, including `[AXS:4:XYZA]` and `[HEATCUT:1]` (version of this protocol) |
+| `$H` | Home all axes. Answered when accepted, not when finished |
+| `$X` | Answered with `error:46`: alarms can only be left by reset and homing |
+| `$J=G91 G21 X.. Y.. Z.. A.. F..` | Jog. `G90` is allowed as well. Only when idle and homed |
+| `M3 S<watts>`, `M5` | Heater on and off, by hand, only when idle and homed |
+| `$HCU=<name>,<lines>` | **HeatCut** upload a job, see below |
+| `$F=<name>` | Run the uploaded job. Only when idle and homed |
+
+G-code motion lines sent directly are refused with `error:9`; motion comes from jogs and jobs.
+
+**Feed.** As in grblHAL with all axes linear, `F` with `G94` is the speed in mm/min along the
+four-axis path, `sqrt(dX² + dY² + dZ² + dA²) / t`. This is true for jogs as well. With both towers
+moving together, each one moves at `F / sqrt(2)`. Jobs should use `G93`, where `F` is 1 / minutes
+for the move and has no such ambiguity.
+
+## Uploading a job (HeatCut)
+
+1. Send `$HCU=<name>,<lines>`. The name is 1 to 64 characters of `A-Z a-z 0-9 _ . -`. Wait for
+   `ok`. Only when idle or not homed.
+2. Send exactly that many lines. They are not answered one by one.
+3. The whole job is then checked: syntax, travel limits, distance between the towers, heater
+   power and hot dwells. The answer is one `ok`, or `[MSG:Err: line 12: ...]` and `error:<code>`.
+
+One job is stored at a time, and a failed upload leaves none. An upload is given up after 5 s
+without data (`error:61`). The travel check assumes the current position as the start and is
+repeated by `$F=`.
+
+## Status report
+
+`<Run|MPos:500.000,100.000,100.000,500.000|FS:212.1,33|Pn:X|H:1,15|HC:33.0,27.37,1.206,0|HCJ:12,85,circle.nc>`
+
+| Field | Meaning |
+|---|---|
+| State | See below |
+| `MPos` | Position the controller believes in, X, Y, Z, A |
+| `FS` | Current four-axis speed in mm/min, commanded heater power in W |
+| `Pn` | Axis letters whose home switch is triggered. Left out if none |
+| `H` | `1` if all axes are homed, then a bit mask (X = 1, Y = 2, Z = 4, A = 8) |
+| `HC` | **HeatCut** commanded W, measured V, measured A, `1` while reheating after a pause. V or A is empty if it cannot be measured |
+| `HCJ` | **HeatCut** current line (from 1), number of lines, name. Only while a job is active, including pauses |
+
+| State | `MachineState` |
+|---|---|
+| `Idle` | `IDLE` |
+| `Run` | `RUNNING` |
+| `Jog` | `JOGGING` |
+| `Home` | `HOMING` |
+| `Hold:1` | `PAUSING`, still slowing down |
+| `Hold:0` | `PAUSED`, or `RESUMING` if the last `HC` value is 1 |
+| `Alarm:11` | `NOT_HOMED` |
+| `Alarm:10` | `EMERGENCY_STOP` |
+| `Alarm:<other>` | `ALARM` |
+
+The end of a job is reported as `[MSG:Job finished: <name>]` and the state `Idle`.
+
+## Alarms
+
+| Code | Meaning |
+|---|---|
+| 3 | Reset while moving. Sent as `ALARM:3`; the state is then `Alarm:11` |
+| 8 | A home switch did not release after backing off |
+| 9 | A home switch was not found |
+| 10 | Emergency stop, by button or 0x9F |
+| 11 | Homing required |
+| 100 | **HeatCut** the heater is on but no current flows: wire broken or disconnected |
+
+Every alarm stops motion and heater at once and discards homing. Send 0x18, then `$H`. While the
+emergency stop button is still pressed, 0x18 has no effect.
+
+## Errors
+
+| Code | Meaning |
+|---|---|
+| 1, 2, 3 | Malformed line, bad number, unknown `$` command |
+| 8 | Not possible in this state |
+| 9 | Direct G-code motion is not accepted |
+| 15 | Jog or job would leave the travel or put the towers too far apart |
+| 20 | Unsupported G-code |
+| 22 | Feed missing |
+| 39 | Value out of range, for example too much heater power |
+| 46 | Homing required |
+| 50 | Emergency stop active |
+| 61 | Upload failed |
+| 84 | No job of that name |
+
+## G-code in jobs
+
+`G0`, `G1`, `G4 P<seconds>`, `G21`, `G90`, `G91`, `G92`, `G92.1`, `G93`, `G94`, `M3 S<watts>`,
+`M5`, `M2`, `M30`, `N` line numbers, comments. Anything else is an error.
+
+- `S` on a `G1` line changes the power without stopping, as in grblHAL's laser mode. `M3` and `M5`
+  lines stop the motion briefly.
+- `G92` offsets and modes last until the end of the job.
+- A `G4` with the heater on may not be longer than `max_stationary_hot`, except before the first
+  `G1`, where the wire is expected to preheat outside the foam.
