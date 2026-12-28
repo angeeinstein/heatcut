@@ -33,11 +33,9 @@ here. A test keeps both in step.
 
 ## Not tied to one value
 
-- Control connection shared by the simulator and the real board (see DECISIONS.md).
+- Whether the additions in PROTOCOL.md can be made on a real grblHAL board as planned.
 - Final controller board and motor drivers. The existing drivers need not be kept.
 - Software-controlled power supply for the wire. It should measure current, so that a broken
   wire can be detected, and must switch off without the PC.
 - Type and wiring of the existing limit switches.
 - Whether there will be a screen at the machine.
-- How to home without overstretching the wire when the towers start far apart, because their
-  positions are unknown at that moment. To be worked out with the simulator.

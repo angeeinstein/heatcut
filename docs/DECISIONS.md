@@ -34,4 +34,27 @@ affects the result. Effort goes into limits, homing, faults and the heater first
 
 Owner's requirement. The simulator runs as its own program with a graphical view of everything
 that moves, and HeatCut reaches it over the network exactly as it will reach the real board. The
-protocol is still open, because it depends on which controller board is chosen.
+protocol was open at first; see the next entry.
+
+## 2026-12-28: grblHAL protocol over TCP, with a few additions
+
+grblHAL is open-source firmware for many boards, and most of what we need is standard there. Job
+upload, heartbeat and heater measurements are not, and need a plugin on a real board. A Duet
+would need its own backend instead. Details are in PROTOCOL.md.
+
+## 2026-12-28: The simulator's page has no machine controls
+
+HeatCut is the main program and starts and stops the simulator as a separate process. All control
+goes through the machine connection, so the simulator is used exactly like the real machine. Its
+own page shows the true state and causes faults, which HeatCut must not see.
+
+## 2026-12-28: Both towers home together
+
+Their positions are unknown before homing, so homing one after the other could overstretch the
+wire. Homing vertically and then horizontally, always with both towers, never increases the
+distance they started with. A switch that is stuck on is found before anything moves far.
+
+## 2026-12-28: three.js is included in the repository
+
+The simulator page works without internet access and without a build step. Version 0.180.0, MIT
+licence, in `src/heatcut/simulator/static/vendor`.
