@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeatCut simulator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
+<script type="module" src="view.js"></script>
+</head>
+<body>
+<main id="scene" aria-label="3D view of the simulated machine">
+  <div class="views" role="group" aria-label="View">
+    <button type="button" data-view="overview">Overview</button>
+    <button type="button" data-view="side">Side</button>
+    <button type="button" data-view="wire">At the wire</button>
+  </div>
+  <ul class="legend">
+    <li><i class="swatch wire"></i>Wire, real position</li>
+    <li><i class="swatch reported"></i>Wire, where the controller believes it is</li>
+    <li><i class="swatch cut"></i>Cut surface</li>
+    <li><i class="swatch planned"></i>Job path</li>
+  </ul>
+  <p id="offline" hidden>No connection to the simulator. Trying again.</p>
+</main>
+<aside>
+  <header>
+    <h1>HeatCut simulator</h1>
+    <p>Shows what the virtual machine really does. Move it and run jobs from HeatCut.</p>
+  </header>
+
+  <section>
+    <p id="state">Connecting</p>
+    <dl>
+      <div><dt>HeatCut</dt><dd id="client"></dd></div>
+      <div><dt>Heater</dt><dd id="heater"></dd></div>
+      <div><dt>Job</dt><dd id="job"></dd></div>
+      <div><dt>Extra wire length</dt><dd id="extension"></dd></div>
+      <div><dt>Machine time</dt><dd id="time"></dd></div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>Position in mm</h2>
+    <table>
+      <thead><tr><th scope="col">Axis</th><th scope="col">Real</th><th scope="col">Controller</th><th scope="col">Switch</th></tr></thead>
+      <tbody id="axes"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Speed of time</h2>
+    <div class="segments" id="factors" role="group" aria-label="Speed of time"></div>
+    <button type="button" id="clear-trace">Clear cut surface</button>
+  </section>
+
+  <section>
+    <h2>Cause a fault</h2>
+    <label class="toggle"><input type="checkbox" data-flag="emergency_stop">Emergency stop button pressed</label>
+    <label class="toggle"><input type="checkbox" data-flag="wire_broken">Wire broken</label>
+    <label class="toggle"><input type="checkbox" data-flag="link_blocked">Network cable unplugged</label>
+    <form id="lose-steps">
+      <label>Lose steps on <select name="axis"></select></label>
+      <label>by <input name="distance" type="number" value="5" min="-100" max="100" step="0.5" required> mm</label>
+      <button type="submit">Lose steps</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Home switches</h2>
+    <div id="switches"></div>
+  </section>
+  <p id="error" role="alert"></p>
+</aside>
+</body>
+</html>

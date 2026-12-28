@@ -32,8 +32,8 @@ must therefore not appear in uploaded files; strip comments before uploading.
 | `?` or 0x80 | Send a status report |
 | `!` or 0x82 | Pause: slow down along the path, then apply `pause_power_fraction` |
 | `~` or 0x81 | Resume: reheat for `reheat_time`, then continue on the same path |
-| 0x18 | Reset: stop at once, heater off, drop the job. Homing is always required afterwards |
-| 0x19 | Stop: heater off, slow down along the path, drop the job. Position is kept |
+| 0x18 | Reset: stop at once, heater off, drop the job and any unfinished upload. The greeting is sent again and homing is always required afterwards. Also ends homing |
+| 0x19 | Stop: heater off, slow down along the path, drop the job or jog. Position is kept. Does not end homing |
 | 0x85 | Cancel a jog. Position is kept |
 | 0x9F | Emergency stop: stop at once, heater off, alarm 10. Leave it with 0x18 |
 | 0xC0 | **HeatCut** heartbeat |
@@ -43,7 +43,8 @@ must therefore not appear in uploaded files; strip comments before uploading.
 Send 0xC0 at least three times per `heater.link_timeout` (default 1 s, always real time, also
 when the simulator runs faster). Only this byte counts; status requests do not. If it is missing
 while a job is active, the controller pauses the job, which turns the heater off. If it is
-missing while the heater is on manually, the heater is turned off. It never resumes by itself.
+missing while the heater is on manually, the heater is turned off, and a jog is stopped. Nothing
+resumes by itself.
 
 ## Lines
 
@@ -53,7 +54,7 @@ missing while the heater is on manually, the heater is turned off. It never resu
 | `$H` | Home all axes. Answered when accepted, not when finished |
 | `$X` | Answered with `error:46`: alarms can only be left by reset and homing |
 | `$J=G91 G21 X.. Y.. Z.. A.. F..` | Jog. `G90` is allowed as well. Only when idle and homed |
-| `M3 S<watts>`, `M5` | Heater on and off, by hand, only when idle and homed |
+| `M3 S<watts>`, `M5` | Heater on and off, by hand, only when idle and homed. `M5` also while jogging |
 | `$HCU=<name>,<lines>` | **HeatCut** upload a job, see below |
 | `$F=<name>` | Run the uploaded job. Only when idle and homed |
 
@@ -73,7 +74,7 @@ for the move and has no such ambiguity.
    power and hot dwells. The answer is one `ok`, or `[MSG:Err: line 12: ...]` and `error:<code>`.
 
 One job is stored at a time, and a failed upload leaves none. An upload is given up after 5 s
-without data (`error:61`). The travel check assumes the current position as the start and is
+without data (`error:61`). An alarm during an upload does not abort it. The travel check assumes the current position as the start and is
 repeated by `$F=`.
 
 ## Status report
