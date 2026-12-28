@@ -39,6 +39,7 @@ Store these values in configuration, never hard-coded.
 | Footprint | approx. 2 x 3 m | approximate |
 | Wire span between holders | approx. 1080 mm | measured |
 | Usable cutting length | up to approx. 1000 mm | approximate |
+| Planned cut volume | approx. 1 m x 2 m, 500 mm high | approximate, from the owner; wire across the 1 m side, towers travel along the 2 m side |
 | Horizontal travel | approx. -10 to 1400 mm | from old Mach3 soft limits |
 | Vertical travel | approx. -5 to 940 mm | from old Mach3 soft limits |
 | Drives | steppers; horizontal probably belt, vertical lead screw | from photos |

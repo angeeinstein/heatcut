@@ -1,0 +1,53 @@
+# HeatCut machine configuration.
+#
+# confidence: known | measured | approximate | assumed | placeholder
+# Every "assumed" or "placeholder" value must also be listed in docs/OPEN_QUESTIONS.md.
+
+name = "Hot-wire cutter"
+
+# Letters used in the internal G-code.
+[gcode_letters]
+left_x = "X"
+left_z = "Z"
+right_x = "A"
+right_z = "Y"
+
+# Horizontal travel, the same for both towers.
+[horizontal]
+min_position = { value = 0, unit = "mm", confidence = "assumed", note = "Origin at the home end" }
+max_position = { value = 2000, unit = "mm", confidence = "approximate", note = "Owner: about 2 m along the travel" }
+max_speed = { value = 30, unit = "mm/s", confidence = "placeholder" }
+acceleration = { value = 100, unit = "mm/s^2", confidence = "placeholder" }
+steps_per_mm = { value = 80, unit = "steps/mm", confidence = "placeholder", note = "200-step motor, 1/16 microstepping, 40 mm of belt per turn" }
+home_position = { value = 0, unit = "mm", confidence = "assumed" }
+homing_speed = { value = 15, unit = "mm/s", confidence = "placeholder" }
+homing_latch_speed = { value = 2, unit = "mm/s", confidence = "placeholder" }
+homing_backoff = { value = 5, unit = "mm", confidence = "placeholder" }
+
+# Vertical travel, the same for both towers.
+[vertical]
+min_position = { value = 0, unit = "mm", confidence = "assumed", note = "0 is the table surface" }
+max_position = { value = 500, unit = "mm", confidence = "approximate", note = "Owner: height maybe 500 mm" }
+max_speed = { value = 15, unit = "mm/s", confidence = "placeholder" }
+acceleration = { value = 100, unit = "mm/s^2", confidence = "placeholder" }
+steps_per_mm = { value = 400, unit = "steps/mm", confidence = "placeholder", note = "200-step motor, 1/16 microstepping, 8 mm lead screw" }
+home_position = { value = 0, unit = "mm", confidence = "assumed" }
+homing_speed = { value = 8, unit = "mm/s", confidence = "placeholder" }
+homing_latch_speed = { value = 1, unit = "mm/s", confidence = "placeholder" }
+homing_backoff = { value = 3, unit = "mm", confidence = "placeholder" }
+
+[wire]
+span = { value = 1080, unit = "mm", confidence = "measured", note = "Between the two points where the wire touches its holders, towers square" }
+cutting_length = { value = 1000, unit = "mm", confidence = "approximate" }
+diameter = { value = 0.25, unit = "mm", confidence = "assumed", note = "Probably NiCr" }
+resistance = { value = 22.7, unit = "ohm", confidence = "measured", note = "Full span" }
+max_extension = { value = 40, unit = "mm", confidence = "placeholder", note = "Extra length the spring can give; allows about 297 mm between the towers" }
+
+[heater]
+max_voltage = { value = 36, unit = "V", confidence = "placeholder", note = "Supply not bought yet; the reference cut needed 27 V" }
+max_current = { value = 2, unit = "A", confidence = "placeholder", note = "The reference cut needed 1.24 A" }
+max_power = { value = 50, unit = "W", confidence = "placeholder", note = "The reference cut needed about 33 W" }
+link_timeout = { value = 1, unit = "s", confidence = "placeholder", note = "Controller side turns the heater off after this long without a heartbeat" }
+max_stationary_hot = { value = 5, unit = "s", confidence = "placeholder", note = "Longest time a hot wire may stand still in foam" }
+pause_power_fraction = { value = 0, unit = "1", confidence = "assumed", note = "0 turns the heater off on pause" }
+reheat_time = { value = 3, unit = "s", confidence = "placeholder", note = "Heating time before motion resumes" }
