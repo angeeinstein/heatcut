@@ -58,6 +58,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .readout th[scope=row] { text-align: left; color: var(--muted); }
 .readout th[scope=col] { color: var(--muted); }
 .readout td { min-width: 76px; }
+.readout caption { padding: 4px 12px; text-align: left; color: var(--warn); font-weight: 600; }
+.readout.unknown td { color: var(--faint); }
 
 aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 nav { display: flex; border-bottom: 1px solid var(--line); }
@@ -71,6 +73,7 @@ section button:disabled { opacity: .45; cursor: default; }
 section button.primary, dialog button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .banner button { color: var(--fg); background: var(--panel); }
 .wide { width: 100%; }
+.footer { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 6px 16px 16px; background: var(--panel); border-top: 1px solid var(--line); }
 .buttons { display: flex; gap: 10px; margin: 14px 0; }
 .buttons button { flex: 1; }
 
@@ -101,7 +104,7 @@ section .arrow { font-size: 22px; padding: 0; touch-action: none; user-select: n
 .rows li:first-child { border-top: 0; }
 .rows small { color: var(--muted); }
 .log li { justify-content: flex-start; }
-.log time { color: var(--muted); }
+.log time { color: var(--muted); white-space: nowrap; }
 .log .error span { color: var(--crit); } .log .warning span { color: var(--warn); }
 details { margin-top: 22px; }
 summary { font-weight: 600; cursor: pointer; padding: 8px 0; }

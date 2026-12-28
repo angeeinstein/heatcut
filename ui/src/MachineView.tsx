@@ -68,7 +68,7 @@ class Scene {
 
     const muted = css('--muted');
     const solid = (color: string) => new THREE.MeshStandardMaterial({ color: css(color), roughness: 0.8 });
-    const table = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 80, span - 120, 30), solid('--panel-2'));
+    const table = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 80, span - 120, 30), solid('--line'));
     table.position.set((x0 + x1) / 2, span / 2, -16);
     this.machine.add(table);
 
@@ -77,7 +77,7 @@ class Scene {
     for (let x = x0; x <= x1; x += 100) lines.push(x, 60, 0, x, span - 60, 0);
     const grid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)),
-      new THREE.LineBasicMaterial({ color: css('--line') }),
+      new THREE.LineBasicMaterial({ color: css('--faint') }),
     );
     this.machine.add(grid);
 
@@ -86,7 +86,9 @@ class Scene {
       const outside = side === 0 ? y - 45 : y + 45;
       rail.position.set((x0 + x1) / 2, outside, -20);
       const post = new THREE.Group();
-      const column = new THREE.Mesh(new THREE.BoxGeometry(50, 40, height + 80), solid('--muted'));
+      const column = new THREE.Mesh(new THREE.BoxGeometry(50, 40, height + 80), new THREE.MeshStandardMaterial({
+        color: css('--muted'), transparent: true, opacity: 0.4, depthWrite: false, // never hide the wire
+      }));
       column.position.set(0, outside, height / 2 + 10);
       const sign = label(side === 0 ? 'L' : 'R', muted);
       sign.position.set(0, outside, height + 120);
@@ -101,8 +103,8 @@ class Scene {
     this.wire = new THREE.Mesh(cylinder, new THREE.MeshBasicMaterial({ color: css('--fg') }));
     this.machine.add(this.wire);
 
-    // Seen from the left tower: x runs to the right and z up, like the jog buttons.
-    this.camera.position.set((x0 + x1) / 2 - 500, 1100, 2300);
+    // Seen from the left tower and above: x runs to the right and z up, like the jog buttons.
+    this.camera.position.set((x0 + x1) / 2 + 650, 1750, 2350);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set((x0 + x1) / 2, height / 4, -span / 2);
     this.controls.maxPolarAngle = Math.PI / 2;

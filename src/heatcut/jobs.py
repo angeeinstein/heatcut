@@ -103,7 +103,7 @@ class Job:
     spec: JobSpec
     left_face: tuple[Point, ...]
     right_face: tuple[Point, ...]
-    """Path of the hot wire on the two foam faces, starting and ending just before the block (low x)."""
+    """Path of the hot wire on the two foam faces. It starts and ends just before the block."""
     start: AxisPosition
     cuts: tuple[CutMove, ...]
     safe_z: float
@@ -245,7 +245,7 @@ def plan_job(spec: JobSpec, config: MachineConfig) -> Job:
             f"The wire can cut up to {config.wire.cutting_length.value:.0f} mm."
         )
     if block.x < CLEARANCE_MM + config.horizontal.min_position.value:
-        raise JobError(f"The block must start at least {CLEARANCE_MM:g} mm from the zero end of the travel.")
+        raise JobError(f"The block must start at least {CLEARANCE_MM:g} mm from the zero position.")
     if block.x + block.length > config.horizontal.max_position.value:
         raise JobError(
             f"The block ends at {block.x + block.length:.0f} mm. "

@@ -58,3 +58,30 @@ distance they started with. A switch that is stuck on is found before anything m
 
 The simulator page works without internet access and without a build step. Version 0.180.0, MIT
 licence, in `src/heatcut/simulator/static/vendor`.
+
+## 2026-12-28: HeatCut is the main program, the simulator an add-on
+
+Owner's decision. HeatCut starts and stops the simulator and owns settings and updates. The
+simulator stays a separate process that is reached only over the network connection, so nothing
+in HeatCut can depend on what only a simulator knows. The user chooses between simulator and real
+machine in the interface.
+
+## 2026-12-28: One loop sends the heartbeat and reads the status
+
+If the application hangs or the status stops coming, the heartbeat stops as well, and the
+controller turns the heater off.
+
+## 2026-12-28: A held jog button must be confirmed all the time
+
+The browser repeats the command while the button is held. If the repeats stop for 0.5 s, the
+server stops the motion, so a lost connection or a closed browser cannot leave it moving.
+
+## 2026-12-28: The wire heated by hand switches off when it stands still
+
+After `heater.max_stationary_hot` without motion the application turns it off, because it cannot
+know whether the wire is in foam.
+
+## 2026-12-28: Shapes are defined on the foam faces
+
+The path of the wire holders is the straight continuation of the wire beyond the foam. The
+cutting speed applies to the faster of the two foam faces. The kerf is not compensated yet.

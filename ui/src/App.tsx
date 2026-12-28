@@ -94,7 +94,8 @@ function Readout() {
   const mm = (value: number | undefined) => (value === undefined ? '–' : value.toFixed(1));
   const p = machine?.position;
   return (
-    <table className="readout num">
+    <table className={`readout num ${machine?.state === 'not_homed' ? 'unknown' : ''}`}>
+      {machine?.state === 'not_homed' && <caption>Position unknown until homed</caption>}
       <thead><tr><th /><th scope="col">x</th><th scope="col">z</th></tr></thead>
       <tbody>
         <tr><th scope="row">Left tower</th><td>{mm(p?.left_x)}</td><td>{mm(p?.left_z)}</td></tr>

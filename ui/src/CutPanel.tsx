@@ -170,13 +170,15 @@ function Prepare() {
         />
       </div>
 
+      <div className="footer">
       {error
         ? <p className="notice crit" role="alert">{error}</p>
-        : <p className="muted">Cutting time about {job ? duration(job.cutting_time) : '…'}. The width of the melted gap is not compensated yet.</p>}
+        : <p className="muted">Cutting time about {job ? duration(job.cutting_time) : '…'}. The melted gap is not compensated yet.</p>}
       <button className="primary wide" disabled={!ready || starting} onClick={() => dialog.current?.showModal()}>
         {starting ? 'Starting…' : 'Start cut'}
       </button>
       {!ready && !error && state !== 'idle' && <p className="muted small">{reasonNotReady(state)}</p>}
+      </div>
 
       <dialog ref={dialog} aria-labelledby="start-title">
         <h2 id="start-title">Is the block in place?</h2>
