@@ -1,0 +1,6 @@
+---
+# The playbook runs on the machine itself.
+all:
+  hosts:
+    heatcut:
+      ansible_connection: local

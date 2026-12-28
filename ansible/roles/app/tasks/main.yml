@@ -1,0 +1,241 @@
+---
+# HeatCut as the systemd service heatcut.service (user heatcut). Code and builds come from this
+# checkout; settings and jobs live in /var/lib/heatcut and are never touched by an update.
+#
+# HeatCut owns /var/lib/heatcut and can change anything in it at any moment. So nothing here, as
+# root, writes, chmods or chowns anything inside it.
+
+# ---- Account and directories -------------------------------------------------------------
+
+- name: Create HeatCut's group
+  ansible.builtin.group:
+    name: heatcut
+    system: true
+
+- name: Create HeatCut's system user
+  ansible.builtin.user:
+    name: heatcut
+    group: heatcut
+    system: true
+    shell: /usr/sbin/nologin
+    home: /var/lib/heatcut
+    create_home: false
+
+- name: Create the application directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - {path: /etc/heatcut}
+    - {path: /opt/heatcut}
+    - {path: /opt/heatcut/app}
+    - {path: /opt/heatcut/ui}
+    - {path: /var/cache/heatcut}
+    # Its parent belongs to root, so HeatCut cannot swap this folder itself for a link.
+    - {path: /var/lib/heatcut, owner: heatcut, mode: "0750"}
+
+# ---- uv (installs the locked dependencies) ---------------------------------------------------
+
+- name: Read the installed uv version
+  ansible.builtin.command: /opt/heatcut/tools/bin/uv --version
+  register: app_uv
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install uv {{ hc_uv_version }}
+  when: app_uv.rc != 0 or app_uv.stdout.split()[1] | default('') != hc_uv_version
+  block:
+    - name: Create the tools environment
+      ansible.builtin.command: python3 -m venv /opt/heatcut/tools
+      args:
+        creates: /opt/heatcut/tools/bin/pip
+
+    - name: Install uv from PyPI (pinned)
+      ansible.builtin.command:
+        argv: [/opt/heatcut/tools/bin/pip, install, --quiet, --disable-pip-version-check, "uv=={{ hc_uv_version }}"]
+      changed_when: true
+
+# ---- Build: everything that can fail, before anything is copied into /opt ------------------
+#
+# The browser interface is built on the machine with Debian's Node.js, as the checkout's owner,
+# and only when its tracked files changed: the last build stays in ui/dist, so a repair needs
+# no internet.
+
+- name: Install Node.js and npm
+  ansible.builtin.apt:
+    name: [nodejs, npm]
+    state: present
+    # Without the compilers npm recommends; the interface needs none.
+    install_recommends: false
+
+- name: Fingerprint the interface's tracked files
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      git -c safe.directory='{{ hc_checkout }}' ls-files -z -- ui
+      | while IFS= read -r -d '' file; do if [ -f "$file" ]; then sha256sum -- "$file"; fi; done
+      | sha256sum | cut -d' ' -f1
+    executable: /bin/bash
+    chdir: "{{ hc_checkout }}"
+  register: app_ui_hash
+  changed_when: false
+  check_mode: false
+
+- name: Read the fingerprint of the last build
+  ansible.builtin.slurp:
+    src: "{{ hc_checkout }}/ui/dist/.hc-source-hash"
+  register: app_ui_built
+  failed_when: false
+  check_mode: false
+
+- name: Build the interface (npm ci && npm run build)
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ hc_user }}", --, env, "HOME={{ hc_home }}", sh, -c,
+           "npm ci --no-audit --no-fund && npm run build"]
+    chdir: "{{ hc_checkout }}/ui"
+  when: (app_ui_built.content | default('') | b64decode | trim) != app_ui_hash.stdout
+  changed_when: true
+
+- name: Remember what the build was made from
+  ansible.builtin.copy:
+    dest: "{{ hc_checkout }}/ui/dist/.hc-source-hash"
+    content: "{{ app_ui_hash.stdout }}\n"
+    owner: "{{ hc_user }}"
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Fingerprint the dependencies
+  ansible.builtin.stat:
+    path: "{{ hc_checkout }}/{{ item }}"
+    checksum_algorithm: sha256
+  loop: [pyproject.toml, uv.lock]
+  register: app_python_files
+
+- name: Read the fingerprint of the installed dependencies
+  ansible.builtin.slurp:
+    src: /opt/heatcut/venv/.hc-stamp
+  register: app_venv_stamp
+  failed_when: false
+  check_mode: false
+
+# Into uv's cache only, so the running version keeps what it uses and the step that changes it
+# needs no download.
+- name: Download the locked dependencies
+  ansible.builtin.command:
+    argv: [/opt/heatcut/tools/bin/uv, sync, --frozen, --no-dev, --no-install-project,
+           --python, /usr/bin/python3, --directory, "{{ hc_checkout }}"]
+  environment: "{{ app_uv_environment | combine({'UV_PROJECT_ENVIRONMENT': '/var/cache/heatcut/venv'}) }}"
+  when: not app_venv_current
+  changed_when: true
+
+# ---- Deploy: from here on the running version changes ----------------------------------------
+
+- name: Stop if a job was started in the meantime
+  ansible.builtin.command:
+    argv: ["{{ hc_checkout }}/heatcut", check-idle]
+  environment:
+    HC_FORCE: "{{ lookup('ansible.builtin.env', 'HC_FORCE') }}"
+  changed_when: false
+
+- name: Copy HeatCut from the checkout
+  ansible.builtin.command:
+    argv: "{{ ['rsync', '--archive', '--relative', '--delete', '--itemize-changes', '--omit-dir-times',
+               '--no-owner', '--no-group', '--chmod=D0755,F0644', '--exclude=__pycache__/', '--exclude=*.pyc']
+              + (['--dry-run'] if ansible_check_mode else [])
+              + ['src', 'pyproject.toml', 'uv.lock', 'README.md', '/opt/heatcut/app/'] }}"
+    chdir: "{{ hc_checkout }}"
+  register: app_sync
+  changed_when: app_sync.stdout | trim | length > 0
+  # In a dry run on a fresh system the folder does not exist yet.
+  failed_when: app_sync.rc != 0 and not ansible_check_mode
+  check_mode: false
+  notify: Restart HeatCut
+
+- name: Install HeatCut into its environment (uv sync --frozen)
+  ansible.builtin.command:
+    argv: [/opt/heatcut/tools/bin/uv, sync, --frozen, --no-dev, --python, /usr/bin/python3,
+           --directory, /opt/heatcut/app]
+  environment: "{{ app_uv_environment }}"
+  when: not app_venv_current
+  changed_when: true
+  notify: Restart HeatCut
+
+- name: Remember the fingerprint of the installed dependencies
+  ansible.builtin.copy:
+    dest: /opt/heatcut/venv/.hc-stamp
+    content: "{{ app_venv_wanted }}\n"
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Copy the built interface into place
+  ansible.builtin.command:
+    argv: "{{ ['rsync', '--archive', '--delete', '--itemize-changes', '--omit-dir-times',
+               '--no-owner', '--no-group', '--chmod=D0755,F0644', '--exclude=.hc-source-hash']
+              + (['--dry-run'] if ansible_check_mode else [])
+              + [hc_checkout ~ '/ui/dist/', '/opt/heatcut/ui/'] }}"
+  register: app_ui_sync
+  changed_when: app_ui_sync.stdout | trim | length > 0
+  # In a dry run before the first build there is no dist yet.
+  failed_when: app_ui_sync.rc != 0 and not ansible_check_mode
+  check_mode: false
+  notify: Restart HeatCut
+
+# ---- Settings and services ----------------------------------------------------------------
+
+- name: Write HeatCut's settings
+  ansible.builtin.template:
+    src: heatcut.env.j2
+    dest: /etc/heatcut/heatcut.env
+    mode: "0644"
+  notify: Restart HeatCut
+
+- name: Install the services
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    mode: "0644"
+  loop: [heatcut.service, heatcut-update.service, heatcut-update.path]
+  register: app_units
+  notify: Restart HeatCut
+
+- name: Start HeatCut at boot, and listen for update requests
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: "{{ app_units is changed }}"
+  loop: [heatcut.service, heatcut-update.path]
+  when: not (ansible_check_mode and app_units is changed)
+
+- name: Restart HeatCut now if something changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until HeatCut answers
+  ansible.builtin.uri:
+    url: "{{ app_health_url }}"
+    use_proxy: false
+  register: app_health
+  until: app_health.status == 200
+  retries: 30
+  delay: 2
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Stop if HeatCut does not answer
+  ansible.builtin.assert:
+    that: app_health.status == 200
+    fail_msg: >-
+      heatcut: This version was installed but does not answer. The reason: ./heatcut logs.
+      Back to the version before: ./heatcut rollback
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Say where HeatCut is
+  ansible.builtin.debug:
+    msg: >-
+      HeatCut runs. Open http://{{ (ansible_facts['default_ipv4']['address'] | default(ansible_facts['hostname']))
+      if hc_host == '0.0.0.0' else hc_host }}{{ '' if hc_port | int == 80 else ':' ~ hc_port }}/ in a browser.

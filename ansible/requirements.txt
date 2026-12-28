@@ -1,0 +1,3 @@
+# The Ansible toolchain for ./heatcut (installed into .ansible/venv).
+# The same pins as the Outpost, the wind tunnel and the photo booth.
+ansible-core==2.21.6

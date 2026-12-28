@@ -1,0 +1,28 @@
+---
+# Defaults for every HeatCut machine. Override them per machine in config/local.yml
+# (./heatcut setup makes it from config/local.example.yml).
+
+# The account that owns the checkout; ./heatcut setup fills it in.
+hc_user: ""
+# This repository on the machine.
+hc_checkout: "{{ playbook_dir | dirname }}"
+# The branch ./heatcut update follows (HC_BRANCH=... at install time sets it here).
+hc_branch: main
+
+# ---- base -------------------------------------------------------------------------
+hc_timezone: Europe/Vienna
+# This machine's name on the network. Empty: it keeps the name it has.
+hc_hostname: ""
+hc_journal_max_use: 200M
+
+# ---- app ----------------------------------------------------------------------------
+# uv, used to install the locked Python dependencies.
+hc_uv_version: 0.11.32
+# Who reaches HeatCut and the simulator's 3D view (port 2380): 0.0.0.0 is every device on the
+# local network, 127.0.0.1 only this machine. There is no login, so never open them to the
+# internet.
+hc_host: 0.0.0.0
+hc_port: 80
+# A machine.toml for this machine, e.g. /etc/heatcut/machine.toml. Empty: the values in the
+# repository (src/heatcut/config/machine.toml).
+hc_machine_config: ""

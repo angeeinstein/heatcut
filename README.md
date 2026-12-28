@@ -4,6 +4,47 @@ Integrated software for a CNC hot-wire cutter: slicer, machine control and a dig
 
 Status: Phase 1 (virtual hot-wire cutter) in progress. See [SPEC.md](SPEC.md) for the specification.
 
+## Install on a Linux machine
+
+On a clean Debian 13 (a PC, a virtual machine or a container that runs systemd), as your normal
+user:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/angeeinstein/heatcut/main/install.sh | bash
+```
+
+It asks for the time zone, installs everything and starts HeatCut now and at every boot. Then open
+`http://<address of the machine>/` in a browser. The same command later installs the newest
+version. A minimal Debian may lack `curl` and `sudo`: as root, run
+`apt install curl sudo && adduser <your user> sudo`, then log in again. As root the command works
+too, for example in a container.
+
+**Proxmox container:** create it from the Debian 13 template, unprivileged and with "Nesting" on
+(systemd needs it), with 2 cores, 2 GB of memory and 8 GB of disk. In its console, as root, run
+`apt update && apt install -y curl`, then the command above.
+
+**Another branch:** put its name into the address and before `bash`, for example
+`curl -fsSL https://raw.githubusercontent.com/angeeinstein/heatcut/my-branch/install.sh | HC_BRANCH=my-branch bash`.
+Updates then follow that branch, until you run the command with `HC_BRANCH=main`.
+
+There is no login, so everyone in the same network can operate the machine. Use it only in a
+network you trust.
+
+In the checkout (`~/heatcut`):
+
+| Command | What it does |
+|---|---|
+| `./heatcut update` | Get the newest version and apply it, like the update button in HeatCut |
+| `./heatcut apply` | Repair: apply this version again (safe at any time) |
+| `./heatcut rollback` | Back to the version before the last update |
+| `./heatcut info` | Address, version and state |
+| `./heatcut logs [app\|update]` | Logs |
+
+Updates restart HeatCut, so they are refused while a job runs. Settings and jobs are in
+`/var/lib/heatcut` and are never touched by an update. Settings of the machine itself, such as the
+port, go in `config/local.yml`; all of them are described in
+[ansible/group_vars/all/main.yml](ansible/group_vars/all/main.yml).
+
 ## Virtual hot-wire cutter
 
 ```
@@ -59,5 +100,7 @@ uv run ruff check
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
 - `src/heatcut/jobs.py`: from a shape to the path of the wire
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
+- `install.sh`, `heatcut`, `ansible/`: installer and updates; check changes with `shellcheck install.sh heatcut`
+  and `ansible-lint -c ansible/ansible-lint.yml ansible/site.yml`
 - `ui/`: browser interface; `npm run dev` there reloads on every change
 - [Decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md)

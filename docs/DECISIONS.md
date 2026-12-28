@@ -85,3 +85,16 @@ know whether the wire is in foam.
 
 The path of the wire holders is the straight continuation of the wire beyond the foam. The
 cutting speed applies to the faster of the two foam faces. The kerf is not compensated yet.
+
+## 2026-12-28: Installed with one command and Ansible, like the owner's other projects
+
+Owner's requirement. `install.sh`, the `heatcut` command and the roles follow photo-booth and
+windtunnel-controller: the repository describes the whole machine, and installing, updating and
+repairing are the same step. Debian 13 only, as there. Left out until needed: a screen at the
+machine (kiosk) and network setup.
+
+## 2026-12-28: The update button starts the installer through systemd
+
+HeatCut has no root rights. It only creates a request file; a systemd path unit then runs the
+update as root in a service of its own, which survives the restart of HeatCut. This replaces the
+root agent of the other projects, because updating is the only thing HeatCut needs root for.

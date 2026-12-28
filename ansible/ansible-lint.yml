@@ -1,0 +1,11 @@
+# For local checks: ansible-lint -c ansible/ansible-lint.yml ansible/site.yml
+profile: production
+exclude_paths:
+  - .venv/
+  - .ansible/
+  - .github/
+  - config/
+  - docs/
+  - src/
+  - tests/
+  - ui/

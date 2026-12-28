@@ -1,0 +1,16 @@
+---
+# Handlers also run when a later task fails (force_handlers in ansible.cfg), so this looks for
+# itself whether HeatCut is installed.
+- name: Look for HeatCut before restarting it
+  ansible.builtin.stat:
+    path: /etc/systemd/system/heatcut.service
+  register: app_unit_present
+  listen: Restart HeatCut
+
+- name: Restart the HeatCut service
+  ansible.builtin.systemd_service:
+    name: heatcut
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode and app_unit_present.stat.exists
+  listen: Restart HeatCut

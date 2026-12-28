@@ -8,3 +8,9 @@ dist/
 data/
 node_modules/
 ui/dist/
+
+# Machine settings and state of ./heatcut
+/config/local.yml
+/.ansible/
+/.hc.lock
+/.hc-previous-commit

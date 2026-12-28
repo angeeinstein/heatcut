@@ -1,0 +1,12 @@
+# Managed by HeatCut (ansible/roles/app): the update button in HeatCut. A service of its own,
+# so it keeps running while it restarts HeatCut.
+[Unit]
+Description=HeatCut update
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+RuntimeDirectory=heatcut-update
+RuntimeDirectoryPreserve=yes
+ExecStart={{ hc_checkout }}/heatcut update-job
+ExecStopPost={{ hc_checkout }}/heatcut update-job-ended

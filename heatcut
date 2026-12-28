@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# HeatCut on a Linux machine: command-line entry point. Thin by design: Ansible does the work
+# (ansible/site.yml); this script installs the toolchain and wraps ansible-playbook, git and
+# journalctl. See README.md.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)"
+# Not .venv: that one is the Python project's own (uv sync).
+VENV="$ROOT/.ansible/venv"
+CONFIG="$ROOT/config/local.yml"
+EXAMPLE="$ROOT/config/local.example.yml"
+REQUIREMENTS="$ROOT/ansible/requirements.txt"
+# The commit that was checked out before the last update (or rollback): ./heatcut rollback.
+PREVIOUS="$ROOT/.hc-previous-commit"
+export ANSIBLE_CONFIG="$ROOT/ansible.cfg"
+
+die() { echo "heatcut: $*" >&2; exit 1; }
+say() { echo "==> $*"; }
+
+usage() {
+  cat <<'USAGE'
+Usage: ./heatcut [command] [args]
+
+  (no command)   Menu
+  setup          Install the Ansible toolchain and create config/local.yml
+  plan [tags]    Show what apply would change (dry run with diff)
+  apply [tags]   Bring this machine to the state described in this repository
+                 (install, repair; safe to run again at any time)
+  update         Get the newest version (git pull) and apply it
+  rollback       Go back to the version before the last update, and apply it
+  info           Address, version and state of HeatCut
+  logs [part]    Logs of app (default; also the simulator) or update (started in HeatCut)
+
+Tags: base, app (comma-separated).
+apply, update and rollback refuse to start while a job runs, because they restart HeatCut.
+The update button in HeatCut runs "update" too, through heatcut-update.service.
+USAGE
+}
+
+# ---- Who runs this ---------------------------------------------------------------------
+
+# The account that owns the checkout. Git and the toolchain always run as this account, so
+# "sudo ./heatcut update" leaves no files of root in it.
+admin_user() { stat -c %U "$ROOT"; }
+admin_home() { getent passwd "$(admin_user)" | cut -d: -f6; }
+
+as_admin() {
+  if ((EUID == 0)) && [[ "$(admin_user)" != root ]]; then
+    runuser -u "$(admin_user)" -- env HOME="$(admin_home)" "$@"
+  else
+    "$@"
+  fi
+}
+
+as_root() {
+  if ((EUID == 0)); then
+    "$@"
+  else
+    command -v sudo >/dev/null || die "sudo is not installed; run this as root, or install sudo"
+    sudo "$@"
+  fi
+}
+
+check_account() {
+  ((EUID == 0)) || [[ "$(id -un)" == "$(admin_user)" ]] ||
+    die "this checkout belongs to $(admin_user); run it as that user"
+}
+
+# Settings from config/local.yml (simple "key: value" lines).
+setting() { # <key>
+  [[ -f "$CONFIG" ]] || return 0
+  sed -n "s/^$1:[[:space:]]*//p" "$CONFIG" | head -n 1 |
+    sed -e 's/[[:space:]]*#.*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\\(.*\\)'\$/\\1/"
+}
+
+# Sets a top-level setting in config/local.yml; every other line stays as it is.
+set_setting() { # <key> <value>
+  local tmp
+  tmp="$(mktemp)"
+  awk -v key="$1" -v value="$2" '
+    $0 ~ "^" key ":" { print key ": " value; found = 1; next }
+    { print }
+    END { if (!found) print key ": " value }
+  ' "$CONFIG" > "$tmp"
+  # cat keeps the file (and its owner, the administrator).
+  cat "$tmp" > "$CONFIG"
+  rm -f "$tmp"
+}
+
+tracked_branch() {
+  local branch="${HC_BRANCH:-$(setting hc_branch)}"
+  branch="${branch:-main}"
+  [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && "$branch" != *..* ]] || die "invalid branch name: $branch"
+  echo "$branch"
+}
+
+# The port HeatCut was installed with.
+installed_port() { sed -n 's/^HEATCUT_PORT=\([0-9]*\)$/\1/p' /etc/heatcut/heatcut.env 2>/dev/null || true; }
+
+# ---- One change at a time ---------------------------------------------------------------
+#
+# Setup, updates and repairs take a kernel lock (flock). A small watcher process holds it and
+# ends at most a second after this script ends, however it ends, so it can never stay locked.
+LOCK="$ROOT/.hc.lock"
+hold_lock() {
+  [[ -z "${HC_LOCK_HELD:-}" ]] || return 0
+  command -v flock >/dev/null || return 0
+  local answer=""
+  # shellcheck disable=SC2016  # $1 is the watcher's own argument
+  coproc LOCK_WATCHER { flock -w 3 -E 75 "$LOCK" sh -c \
+    'echo held; exec >&-; while kill -0 "$1" 2>/dev/null; do sleep 1; done' sh "$$"; }
+  read -r -u "${LOCK_WATCHER[0]}" answer || true
+  [[ "$answer" == held ]] ||
+    die "an update, repair or setup is already running in another terminal. Try again when it has finished."
+  # exec keeps the process ID, so a script started with exec (update, rollback) keeps the lock.
+  export HC_LOCK_HELD=1
+}
+
+# Applying a version restarts HeatCut, which would spoil a cut. HeatCut says in /api/health
+# whether a job is active. The playbook asks again right before it changes anything
+# (./heatcut check-idle), because building the new version can take minutes.
+refuse_during_job() {
+  [[ "${HC_FORCE:-}" != 1 ]] || return 0
+  systemctl is-active --quiet heatcut 2>/dev/null || return 0
+  local port health
+  port="$(installed_port)"
+  health="$(curl -fsS --noproxy 127.0.0.1 --max-time 5 "http://127.0.0.1:${port:-80}/api/health" 2>/dev/null)" ||
+    die "HeatCut runs but does not answer, so a job may be running. Check the machine, then run ./heatcut again with HC_FORCE=1 in front."
+  if python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("job_active") is not True)' <<<"$health" 2>/dev/null; then
+    die "A job is running. Nothing was changed; try again when it has finished."
+  fi
+}
+
+# ---- Toolchain and settings ------------------------------------------------------------------
+
+# Installs the pinned Ansible toolchain, only when the pins changed, so apply also works
+# offline. Every apply runs it: a pulled version may pin a newer toolchain.
+ensure_toolchain() {
+  local missing=() pkg
+  # python3-apt is needed by Ansible's apt module (also in dry runs), acl to run commands as
+  # another account.
+  for pkg in python3-venv python3-apt git acl curl; do
+    [[ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" == "install ok installed" ]] || missing+=("$pkg")
+  done
+  if ((${#missing[@]})); then
+    say "Installing ${missing[*]}"
+    as_root apt-get update
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
+  fi
+  # system-site-packages: Ansible's apt module needs the system's python3-apt.
+  [[ -x "$VENV/bin/pip" ]] || as_admin python3 -m venv --system-site-packages "$VENV"
+  local stamp="$VENV/.hc-toolchain" wanted
+  wanted="$(sha256sum < "$REQUIREMENTS" | cut -d' ' -f1)"
+  if [[ "$(cat "$stamp" 2>/dev/null)" != "$wanted" ]]; then
+    say "Installing the Ansible toolchain"
+    as_admin "$VENV/bin/pip" install --quiet --disable-pip-version-check -r "$REQUIREMENTS"
+    echo "$wanted" | as_admin tee "$stamp" >/dev/null
+  fi
+}
+
+valid_timezone() { [[ "$1" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/$1" ]]; }
+
+# config/local.yml: made once from the example. The question is asked only then, and only with
+# a terminal; without one the default is taken.
+make_config() {
+  local created=false zone
+  if [[ ! -f "$CONFIG" ]]; then
+    as_admin cp "$EXAMPLE" "$CONFIG"
+    created=true
+  fi
+  set_setting hc_user "$(admin_user)"
+  [[ -z "${HC_BRANCH:-}" ]] || set_setting hc_branch "$(tracked_branch)"
+  [[ $created == true ]] || return 0
+
+  if { : </dev/tty; } 2>/dev/null; then
+    zone="$(ask "Time zone" Europe/Vienna)"
+    until valid_timezone "$zone"; do
+      zone="$(ask "Unknown time zone; e.g. Europe/Vienna, Europe/Berlin, UTC" Europe/Vienna)"
+    done
+    set_setting hc_timezone "$zone"
+  else
+    echo "No terminal: using the time zone in config/local.yml ($(setting hc_timezone))."
+  fi
+  echo "Saved config/local.yml."
+}
+
+ask() { # <prompt> <default> -> answer on stdout
+  local answer
+  read -rp "$1 [$2]: " answer </dev/tty
+  echo "${answer:-$2}"
+}
+
+cmd_setup() {
+  check_account
+  hold_lock
+  ensure_toolchain
+  make_config
+}
+
+# ---- Ansible ----------------------------------------------------------------------------------
+
+playbook() { # <tags> [ansible-playbook arguments...]
+  local tags="${1:-}"
+  shift || true
+  check_account
+  hold_lock
+  [[ -f "$CONFIG" ]] || die "config/local.yml is missing; run ./heatcut setup first"
+  ensure_toolchain
+  local args=(-e "@$CONFIG")
+  [[ -z "$tags" ]] || args+=(--tags "$tags")
+  if ((EUID != 0)); then
+    # Ask through sudo itself; Ansible then uses the cached credentials.
+    sudo -n true 2>/dev/null || sudo -v || die "sudo is needed to change system settings"
+    args+=(--become)
+  fi
+  # Python warnings about the libraries inside Ansible are of no use here.
+  (cd "$ROOT" && PYTHONWARNINGS=ignore "$VENV/bin/ansible-playbook" ansible/site.yml "${args[@]}" "$@")
+}
+
+cmd_apply() { # [tags]
+  refuse_during_job
+  playbook "${1:-}" --diff
+}
+
+# ---- Update and rollback ---------------------------------------------------------------------
+
+git_admin() { as_admin git -C "$ROOT" "$@"; }
+
+cmd_update() {
+  check_account
+  hold_lock
+  refuse_during_job
+  [[ -f "$CONFIG" ]] || die "config/local.yml is missing; run ./heatcut setup first"
+  local branch before after current
+  branch="$(tracked_branch)"
+  before="$(git_admin rev-parse HEAD)"
+  say "Getting the newest version of $branch"
+  if git_admin fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"; then
+    current="$(git_admin symbolic-ref --quiet --short HEAD || true)"
+    if [[ "$current" != "$branch" ]]; then
+      # After a rollback (no branch checked out), or another branch chosen in config/local.yml.
+      if git_admin show-ref --verify --quiet "refs/heads/$branch"; then
+        git_admin checkout --quiet "$branch"
+      else
+        git_admin checkout --quiet --track -b "$branch" "origin/$branch"
+      fi
+    fi
+    git_admin merge --ff-only --quiet "origin/$branch" ||
+      die "the checkout has local changes or commits that are not on origin/$branch; see git status in $ROOT"
+  elif [[ "${HC_REQUIRE_FETCH:-}" == 1 ]]; then
+    die "The newest version could not be downloaded. Check the internet connection."
+  else
+    echo "Could not get updates (offline, or the branch $branch is gone). Repairing with the current version."
+  fi
+  after="$(git_admin rev-parse HEAD)"
+  if [[ "$before" != "$after" ]]; then
+    echo "$before" | as_admin tee "$PREVIOUS" >/dev/null
+    echo "New changes:"
+    git_admin log --oneline --no-decorate -n 30 "$before..$after"
+    echo "(./heatcut rollback goes back to ${before:0:10})"
+  else
+    echo "Already up to date."
+  fi
+  # The new version's own script does the rest (same process, so the lock stays held).
+  exec "$ROOT/heatcut" apply
+}
+
+cmd_rollback() {
+  check_account
+  hold_lock
+  refuse_during_job
+  [[ -s "$PREVIOUS" ]] || die "no earlier version is remembered yet (./heatcut update remembers the one it replaces)"
+  local target current branch
+  target="$(tr -d '[:space:]' < "$PREVIOUS")"
+  [[ "$target" =~ ^[0-9a-f]{40}$ ]] || die "$PREVIOUS does not hold a commit"
+  git_admin cat-file -e "$target^{commit}" 2>/dev/null || die "commit $target is not in this checkout"
+  current="$(git_admin rev-parse HEAD)"
+  [[ "$current" != "$target" ]] || die "already at ${target:0:10}"
+  branch="$(tracked_branch)"
+  say "Going back to $(git_admin log -1 --format='%h %cs %s' "$target")"
+  git_admin checkout --quiet --detach "$target" ||
+    die "could not check out ${target:0:10} (local changes? see git status in $ROOT)"
+  # The other way round next time: a second rollback returns to where this one started.
+  echo "$current" | as_admin tee "$PREVIOUS" >/dev/null
+  cat <<TEXT
+Now at ${target:0:10}, not on a branch ("detached HEAD"): updates are paused.
+  Back to the newest version of $branch:  ./heatcut update
+  Undo this rollback:                     ./heatcut rollback   (returns to ${current:0:10})
+TEXT
+  exec "$ROOT/heatcut" apply
+}
+
+# ---- Updates started in HeatCut -----------------------------------------------------------------
+#
+# HeatCut has no root rights. It creates a request file; heatcut-update.path notices it and
+# starts heatcut-update.service, which runs this as root. HeatCut reads the progress from
+# STATUS, which only root can write.
+REQUEST=/var/lib/heatcut/update/request
+STATUS=/run/heatcut-update/status.json
+
+write_status() { # <running|done|failed> <message> <from> <to>
+  python3 -c '
+import json, os, sys, time
+path, state, message, before, after = sys.argv[1:]
+finished = None if state == "running" else int(time.time())
+status = {"state": state, "message": message, "from": before or None, "to": after or None,
+          "finished_at": finished}
+with open(path + ".new", "w") as file:
+    json.dump(status, file)
+os.replace(path + ".new", path)' "$STATUS" "$@"
+}
+
+cmd_update_job() {
+  ((EUID == 0)) || die "update-job is run by heatcut-update.service; use ./heatcut update"
+  # The request only starts the update; nothing in it is read. HeatCut owns that folder and
+  # could swap things in it for links, so it is deleted as HeatCut's account, not as root.
+  runuser -u heatcut -- rm -rf -- "$REQUEST"
+  local before after log message
+  before="$(git_admin rev-parse HEAD)"
+  write_status running "The update is running." "$before" ""
+  log="$(mktemp)"
+  if HC_REQUIRE_FETCH=1 "$ROOT/heatcut" update 2>&1 | tee "$log"; then
+    after="$(git_admin rev-parse HEAD)"
+    message="Updated to version ${after:0:7}."
+    [[ "$before" != "$after" ]] || message="This is already the newest version."
+    write_status "done" "$message" "$before" "$after"
+    rm -f "$log"
+  else
+    # The reason, where ./heatcut or the playbook gave one ("heatcut: ...").
+    message="$(grep -o 'heatcut: [A-Z].*' "$log" | tail -n 1 | sed 's/^heatcut: //' || true)"
+    write_status failed "${message:-The update failed. Details: ./heatcut logs update}" "$before" "$(git_admin rev-parse HEAD)"
+    rm -f "$log"
+    exit 1
+  fi
+}
+
+# Runs whenever the update service ends: a killed update must not look as if it still runs.
+cmd_update_job_ended() {
+  if grep -q '"state": "running"' "$STATUS" 2>/dev/null; then
+    write_status failed "The update was interrupted. Start it again." "" ""
+  fi
+}
+
+# ---- Information --------------------------------------------------------------------------------
+
+cmd_info() {
+  local address port state version branch
+  address="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+  port="$(installed_port)"
+  if [[ -f /etc/systemd/system/heatcut.service ]]; then
+    state="$(systemctl is-active heatcut 2>/dev/null || true)"
+  else
+    state="not installed"
+  fi
+  version="$(git_admin describe --tags --always --dirty 2>/dev/null || echo unknown)"
+  branch="$(git_admin symbolic-ref --quiet --short HEAD 2>/dev/null || echo "none: rolled back, ./heatcut update returns")"
+  [[ "$port" == 80 ]] && port="" || port=":$port"
+  echo "HeatCut:    $state"
+  [[ "$state" == "not installed" ]] || echo "Address:    http://${address:-$(hostname)}$port/"
+  echo "Version:    $version   (branch: $branch)"
+  [[ ! -e /run/reboot-required ]] || echo "Restart needed: sudo reboot"
+}
+
+cmd_logs() {
+  local unit follow=()
+  case "${1:-app}" in
+    app) unit=heatcut ;;
+    update) unit=heatcut-update ;;
+    *) die "usage: ./heatcut logs [app|update]" ;;
+  esac
+  [[ ! -t 1 ]] || follow=(--follow)
+  as_root journalctl --unit "$unit" --lines 200 --no-pager "${follow[@]}"
+}
+
+# ---- Menu -----------------------------------------------------------------------------------------
+
+cmd_menu() {
+  if [[ ! -t 0 ]]; then
+    usage
+    return 0
+  fi
+  local options=(
+    update "Get the newest version and apply it"
+    apply "Repair: apply this version again"
+    info "Address, version and state of HeatCut"
+    logs "Log of HeatCut"
+    plan "Dry run: show what apply would change"
+    rollback "Go back to the version before the last update"
+    quit "Exit"
+  )
+  local choice i
+  for ((i = 0; i < ${#options[@]}; i += 2)); do
+    printf '  %d) %s\n' $((i / 2 + 1)) "${options[i + 1]}"
+  done
+  read -rp "Choose [1]: " choice
+  choice="${choice:-1}"
+  if [[ "$choice" =~ ^[1-9]$ ]] && ((choice <= ${#options[@]} / 2)); then
+    choice="${options[(choice - 1) * 2]}"
+  fi
+  case "$choice" in
+    update) cmd_update ;;
+    apply) cmd_apply ;;
+    info) cmd_info ;;
+    logs) cmd_logs ;;
+    plan) playbook "" --check --diff ;;
+    rollback) cmd_rollback ;;
+    *) ;;
+  esac
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    setup) cmd_setup ;;
+    plan) playbook "${1:-}" --check --diff ;;
+    apply) cmd_apply "$@" ;;
+    update) cmd_update ;;
+    rollback) cmd_rollback ;;
+    info) cmd_info ;;
+    logs) cmd_logs "$@" ;;
+    # Used by the playbook and the update service.
+    check-idle) refuse_during_job ;;
+    update-job) cmd_update_job ;;
+    update-job-ended) cmd_update_job_ended ;;
+    "") cmd_menu ;;
+    -h | --help | help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+# On one line: bash has read the whole script before an update replaces it.
+main "$@"; exit $?

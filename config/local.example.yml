@@ -1,0 +1,21 @@
+---
+# Settings for this machine. ./heatcut setup copies this file to config/local.yml (not in Git)
+# and fills in the first two. Every setting and its default is described in
+# ansible/group_vars/all/main.yml; copy a line from there to change it.
+# After editing: ./heatcut apply
+
+# The account that owns this checkout; filled in by setup.
+hc_user: ""
+hc_timezone: Europe/Vienna
+
+# The branch ./heatcut update follows, e.g. a development branch to try.
+# hc_branch: main
+
+# This machine's name on the network. Without it the name stays as it is.
+# hc_hostname: heatcut
+
+# Machine values of your own instead of the ones in the repository.
+# hc_machine_config: /etc/heatcut/machine.toml
+
+# Only this machine may open HeatCut (e.g. with a screen at the cutter), nobody on the network.
+# hc_host: 127.0.0.1

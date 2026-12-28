@@ -1,0 +1,67 @@
+---
+# Offline the refresh fails; that is fine as long as nothing new must be installed.
+- name: Refresh the package index (at most daily; skipped when offline)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 86400
+  failed_when: false
+  changed_when: false
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name:
+      # Running commands as the checkout's owner (Ansible's become, ./heatcut).
+      - acl
+      - ca-certificates
+      - curl
+      - git
+      - iproute2
+      - python3-apt
+      - python3-venv
+      # Deploying from the checkout (app role).
+      - rsync
+    state: present
+
+- name: Set the hostname
+  ansible.builtin.hostname:
+    name: "{{ hc_hostname }}"
+    use: systemd
+  when: hc_hostname | length > 0
+
+- name: Map the hostname locally
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1\t{{ hc_hostname }}"
+  when: hc_hostname | length > 0
+
+- name: Read the time zone
+  ansible.builtin.command: timedatectl show --property=Timezone --value
+  register: base_timezone
+  changed_when: false
+  check_mode: false
+
+- name: Set the time zone
+  ansible.builtin.command:
+    argv: [timedatectl, set-timezone, "{{ hc_timezone }}"]
+  when: base_timezone.stdout | trim != hc_timezone
+  changed_when: true
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+# Kept across restarts, bounded: after a crash or a power cut what happened before is still
+# there (journalctl -b -1).
+- name: Keep the system journal across restarts, bounded
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/heatcut.conf
+    content: |
+      # Managed by HeatCut (ansible/roles/base).
+      [Journal]
+      Storage=persistent
+      SystemMaxUse={{ hc_journal_max_use }}
+    mode: "0644"
+  notify: Restart journald

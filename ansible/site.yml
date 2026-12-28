@@ -1,0 +1,75 @@
+---
+# HeatCut: everything on the machine, described here and applied locally by ./heatcut apply.
+# Running it again is always safe: install = update = repair.
+- name: HeatCut
+  hosts: all
+  gather_facts: true
+
+  pre_tasks:
+    - name: Check the machine and config/local.yml
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Debian'
+          - ansible_facts['distribution_major_version'] == '13'
+          - ansible_facts['architecture'] in ['aarch64', 'x86_64']
+          - hc_user | length > 0
+          - hc_hostname is match('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$')
+        fail_msg: >-
+          HeatCut needs Debian 13 (Trixie), 64-bit, and config/local.yml with hc_user (run
+          ./heatcut setup). hc_hostname may only have small letters, digits and hyphens.
+        quiet: true
+      tags: always
+
+    # A login user of that name would be turned into the service's account and could no longer
+    # log in.
+    - name: Check that the login user is not the service's account
+      ansible.builtin.assert:
+        that: hc_user != 'heatcut'
+        fail_msg: >-
+          Your user is called heatcut, the name of HeatCut's own service account. Nothing was
+          changed. Install as another user (or as root).
+        quiet: true
+      tags: always
+
+    - name: Check that systemd runs this machine
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: hc_systemd
+      tags: always
+
+    - name: Stop unless systemd runs this machine
+      ansible.builtin.assert:
+        that: hc_systemd.stat.exists
+        fail_msg: >-
+          systemd is not running here (a container started without it?). HeatCut runs as systemd
+          services; use a Debian 13 machine, VM or container that boots with systemd.
+        quiet: true
+      tags: always
+
+    - name: Look up the account that owns the checkout
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ hc_user }}"
+      tags: always
+
+    - name: Remember its home
+      ansible.builtin.set_fact:
+        hc_home: "{{ ansible_facts['getent_passwd'][hc_user][4] }}"
+      tags: always
+
+  roles:
+    - {role: base, tags: base}
+    - {role: app, tags: app}
+
+  post_tasks:
+    - name: Check whether a restart is pending
+      ansible.builtin.stat:
+        path: /run/reboot-required
+      register: hc_reboot
+      tags: always
+
+    - name: Report a pending restart
+      ansible.builtin.debug:
+        msg: "A restart is needed because a system package was updated: sudo reboot"
+      when: hc_reboot.stat.exists
+      tags: always

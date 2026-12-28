@@ -1,0 +1,18 @@
+---
+# What the installed dependencies were made from (the environment is synced again when this
+# changes): the dependency files, uv and the system Python.
+app_venv_wanted: >-
+  {{ (app_python_files.results | default([]) | map(attribute='stat.checksum', default='') | join('-'))
+     ~ '-uv' ~ hc_uv_version ~ '-py' ~ ansible_facts['python_version'] }}
+app_venv_current: "{{ (app_venv_stamp.content | default('') | b64decode | trim) == app_venv_wanted }}"
+# How uv installs into HeatCut's environment.
+app_uv_environment:
+  UV_PROJECT_ENVIRONMENT: /opt/heatcut/venv
+  # Kept, so a repair without internet finds the packages it needs.
+  UV_CACHE_DIR: /var/cache/heatcut/uv
+  UV_PYTHON_DOWNLOADS: never
+  UV_LINK_MODE: copy
+  UV_COMPILE_BYTECODE: "1"
+  UV_NO_PROGRESS: "1"
+# The address on which this machine reaches its own HeatCut.
+app_health_url: "http://{{ '127.0.0.1' if hc_host == '0.0.0.0' else hc_host }}:{{ hc_port }}/api/health"

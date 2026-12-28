@@ -1,0 +1,25 @@
+# Managed by HeatCut (ansible/roles/app).
+[Unit]
+Description=HeatCut (control software for the hot-wire cutter)
+After=network.target
+
+[Service]
+User=heatcut
+Group=heatcut
+{% if hc_port | int < 1024 %}
+# Port {{ hc_port }} without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+{% endif %}
+NoNewPrivileges=yes
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/heatcut/heatcut.env
+WorkingDirectory=/var/lib/heatcut
+# HeatCut starts the simulator itself; systemd stops both together.
+ExecStart=/opt/heatcut/venv/bin/heatcut
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
