@@ -6,8 +6,9 @@ defaults. Units are part of the schema, so a value given in the wrong unit is re
 
 from __future__ import annotations
 
+import json
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -15,6 +16,8 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from heatcut.axes import Axis
+
+CHANGED_NOTE = "Set in HeatCut"
 
 
 class Confidence(StrEnum):
@@ -195,11 +198,34 @@ def iter_params(model: BaseModel, prefix: str = "") -> Iterator[tuple[str, Param
             yield from iter_params(child, f"{path}.")
 
 
+def with_values(config: MachineConfig, values: Mapping[str, float]) -> MachineConfig:
+    """Replace values by their dotted path, for example `wire.span`. The result is checked."""
+    data = config.model_dump()
+    known = dict(iter_params(config))
+    for path, value in values.items():
+        if path not in known:
+            raise ValueError(f"unknown machine value {path}")
+        if value == known[path].value:
+            continue
+        *groups, name = path.split(".")
+        group = data
+        for key in groups:
+            group = group[key]
+        group[name] |= {"value": value, "confidence": Confidence.KNOWN, "note": CHANGED_NOTE}
+    return MachineConfig.model_validate(data)
+
+
 def default_machine_path() -> Path:
     return Path(__file__).with_name("machine.toml")
 
 
-def load_machine_config(path: Path | None = None) -> MachineConfig:
-    """Load a machine file, or the defaults if no path is given."""
+def load_machine_config(path: Path | None = None, values: Path | None = None) -> MachineConfig:
+    """Load a machine file, or the defaults if no path is given.
+
+    `values` is a JSON file with the values the user changed, if there is one.
+    """
     with (path or default_machine_path()).open("rb") as file:
-        return MachineConfig.model_validate(tomllib.load(file))
+        config = MachineConfig.model_validate(tomllib.load(file))
+    if values and values.is_file():
+        config = with_values(config, json.loads(values.read_text()))
+    return config

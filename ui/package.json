@@ -3,14 +3,17 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=20.19" },
+  "engines": {
+    "node": ">=20.19"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
-    "@fontsource/barlow": "5.3.0",
-    "@fontsource/barlow-semi-condensed": "5.3.0",
+    "@fontsource/roboto": "6.0.1",
+    "@fontsource/roboto-mono": "6.0.1",
+    "@mdi/js": "7.4.47",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "0.188.0",

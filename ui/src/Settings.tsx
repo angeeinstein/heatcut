@@ -1,0 +1,212 @@
+import { useEffect, useState } from 'react';
+import {
+  mdiArrowAll, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiPlus,
+  mdiThemeLightDark, mdiUpdate,
+} from '@mdi/js';
+import { ActionDialog } from './ActionDialog';
+import type { Connection, Param, QuickAction } from './api';
+import { get, post, put, remove } from './api';
+import { Confirm, Icon, Seg, toNumber } from './parts';
+import { go, run, setTheme, showError, useStore } from './store';
+
+const HOMING = /\.hom(e|ing)_/;
+
+const SECTIONS: Record<string, [string, string, string, () => React.ReactNode]> = {
+  connection: ['Connection', mdiLanConnect, 'The machine that HeatCut controls.', () => <ConnectionSettings />],
+  motion: [
+    'Size and motion', mdiArrowAll, 'What the towers can do. Horizontal is along the table, vertical is up from it.',
+    () => <Values filter={(path) => /^(horizontal|vertical)\./.test(path) && !HOMING.test(path)} />,
+  ],
+  homing: ['Homing', mdiCrosshairsGps, 'How the towers find their zero position.', () => <Values filter={(path) => HOMING.test(path)} />],
+  wire: ['Wire and heater', mdiFlash, 'The wire and the supply that heats it.', () => <Values filter={(path) => /^(wire|heater)\./.test(path)} />],
+  actions: ['Quick actions', mdiGestureTapButton, 'The buttons on the Dashboard.', () => <Actions />],
+  software: ['Software update', mdiUpdate, 'New versions of HeatCut.', () => <Software />],
+  display: ['Display', mdiThemeLightDark, 'Only for this browser.', () => <Display />],
+};
+
+export function Settings({ section }: { section: string }) {
+  const id = SECTIONS[section] ? section : 'connection';
+  const [name, , about, content] = SECTIONS[id]!;
+  return (
+    <div className="sets">
+      <section className="panel" aria-label="Settings sections">
+        <header className="ph"><Icon path={mdiCogs} /><h2>Settings</h2></header>
+        <div style={{ marginTop: -1 }}>
+          {Object.entries(SECTIONS).map(([key, [title, icon]]) => (
+            <button className="li" style={{ minHeight: 42 }} key={key} aria-pressed={key === id} onClick={() => go(`settings/${key}`)}>
+              <Icon path={icon} />{title}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="panel" aria-label={name} style={{ maxWidth: 860 }}>
+        <header className="ph" style={{ paddingLeft: 16 }}><h2>{name}</h2></header>
+        <p className="mut" style={{ padding: '12px 16px' }}>{about}</p>
+        <div key={id}>{content()}</div>
+      </section>
+    </div>
+  );
+}
+
+function ConnectionSettings() {
+  const [saved, setSaved] = useState<Connection | null>(null);
+  const [draft, setDraft] = useState<Connection | null>(null);
+  const [viewPort, setViewPort] = useState(0);
+  useEffect(() => {
+    get<Connection & { simulator_view_port: number }>('/connection').then(({ simulator_view_port, ...connection }) => {
+      setSaved(connection);
+      setDraft(connection);
+      setViewPort(simulator_view_port);
+    }, showError);
+  }, []);
+  if (!draft || !saved) return null;
+  const save = async (changed: Connection) => { if (await run(() => put('/connection', changed))) setSaved(changed); };
+  const choose = (target: Connection['target']) => {
+    const changed = { ...draft, target };
+    setDraft(changed);
+    if (target === 'simulator' && saved.target !== 'simulator') void save(changed);
+  };
+  const same = JSON.stringify(saved) === JSON.stringify(draft);
+  return (
+    <>
+      <div className="sr">
+        <span style={{ flex: 1 }}>Machine</span>
+        <div style={{ width: 260 }}><Seg label="Machine" value={draft.target} onChange={choose} options={[['simulator', 'Simulator'], ['machine', 'Real machine']]} /></div>
+      </div>
+      {draft.target === 'simulator' ? (
+        <div className="sr">
+          <span style={{ flex: 1 }}>Simulator view<br /><span className="mut small">The simulated machine by itself, with its own time control</span></span>
+          <a className="btn" href={`http://${location.hostname}:${viewPort}/`} target="_blank" rel="noreferrer">Open in a new tab</a>
+        </div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); void save(draft); }}>
+          <div className="sr">
+            <span style={{ flex: 1, minWidth: 180 }}>Address of the controller<br /><span className="mut small">Not tried with a real controller yet</span></span>
+            <label className="fd"><input required aria-label="Address" placeholder="192.168.1.50" value={draft.host} onChange={(e) => setDraft({ ...draft, host: e.target.value.trim() })} /></label>
+          </div>
+          <div className="sr">
+            <span style={{ flex: 1, minWidth: 180 }}>Port</span>
+            <label className="fd"><input className="n" required type="number" min={1} max={65535} aria-label="Port" value={Number.isNaN(draft.port) ? '' : draft.port} onChange={(e) => setDraft({ ...draft, port: e.target.valueAsNumber })} /></label>
+          </div>
+          <div className="sr"><span className="sp" /><button className="btn pri" disabled={same}>Connect</button></div>
+        </form>
+      )}
+    </>
+  );
+}
+
+const NAMES: Record<string, string> = {
+  min_position: 'Lowest position', max_position: 'Highest position', max_speed: 'Top speed', acceleration: 'Acceleration',
+  steps_per_mm: 'Motor steps', home_position: 'Position of the home switch', homing_speed: 'Homing speed',
+  homing_latch_speed: 'Slow homing speed', homing_backoff: 'Distance to back off',
+  'wire.span': 'Wire span', 'wire.cutting_length': 'Widest block', 'wire.diameter': 'Wire diameter',
+  'wire.resistance': 'Wire resistance', 'wire.max_extension': 'Allowed wire stretch',
+  'heater.max_voltage': 'Highest voltage', 'heater.max_current': 'Highest current', 'heater.max_power': 'Highest power',
+  'heater.link_timeout': 'Heat off without a connection after', 'heater.max_stationary_hot': 'Heat off while standing still after',
+  'heater.pause_power_fraction': 'Part of the power kept during a pause', 'heater.reheat_time': 'Time to heat the wire',
+};
+
+function title(path: string): string {
+  const [group, key] = path.split('.') as [string, string];
+  const name = NAMES[path] ?? NAMES[key] ?? key.replaceAll('_', ' ');
+  return group === 'horizontal' || group === 'vertical' ? `${name}, ${group}` : name;
+}
+
+const CONFIDENCE: Record<string, string> = {
+  measured: 'Measured', approximate: 'Approximate', assumed: 'Assumed, please check', placeholder: 'A guess until the machine is measured',
+};
+const UNITS: Record<string, string> = { '1': '', ohm: 'Ω', 'mm/s^2': 'mm/s²', 'steps/mm': 'per mm' };
+
+function Values({ filter }: { filter: (path: string) => boolean }) {
+  const params = useStore((s) => s.info?.params);
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [resetting, setResetting] = useState(false);
+  const shown = Object.entries(params ?? {}).filter(([path]) => filter(path));
+  const changed = Object.entries(typed).filter(([path, text]) => params && toNumber(text) !== params[path]!.value);
+  const wrong = changed.some(([, text]) => Number.isNaN(toNumber(text)));
+  const about = (p: Param) => (p.note === 'Set in HeatCut' ? 'Changed by you' : [CONFIDENCE[p.confidence] ?? p.confidence, p.note].filter(Boolean).join('. '));
+  const save = async () => {
+    const values = Object.fromEntries(changed.map(([path, text]) => [path, toNumber(text)]));
+    if (await run(() => put('/machine', values))) setTyped({});
+  };
+  return (
+    <>
+      {shown.map(([path, p]) => (
+        <div className="sr" key={path}>
+          <span style={{ flex: 1, minWidth: 180 }}>{title(path)}<br /><span className="mut small">{about(p)}</span></span>
+          <label className="fd">
+            <input className="n" inputMode="decimal" aria-label={title(path)} value={typed[path] ?? String(p.value)} onChange={(e) => setTyped({ ...typed, [path]: e.target.value })} />
+            <i>{UNITS[p.unit] ?? p.unit}</i>
+          </label>
+        </div>
+      ))}
+      <div className="sr">
+        <span className="mut small" style={{ flex: 1, minWidth: 180 }}>Saving connects again, so the machine must be homed afterwards. The simulator takes the values over. A real controller keeps its own motor settings.</span>
+        <button className="btn txt" onClick={() => setResetting(true)}>Back to defaults</button>
+        <button className="btn pri" disabled={!changed.length || wrong} onClick={save}>Save</button>
+      </div>
+      {resetting && (
+        <Confirm
+          title="Back to defaults?" text="All machine values go back to what HeatCut came with, also those in the other sections." action="Back to defaults"
+          onYes={() => { setTyped({}); void run(() => remove('/machine')); }} onClose={() => setResetting(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function Actions() {
+  const actions = useStore((s) => s.library?.actions);
+  const [editing, setEditing] = useState<Partial<QuickAction> | null>(null);
+  const [deleting, setDeleting] = useState<QuickAction | null>(null);
+  return (
+    <>
+      {actions?.map((a) => (
+        <div className="sr" key={a.id}>
+          <span style={{ flex: 1, minWidth: 0 }}>{a.name}<br /><span className="mut small" style={{ fontFamily: '"Roboto Mono", monospace' }}>{a.lines.join(' · ')}</span></span>
+          <button className="btn" onClick={() => setEditing(a)}>Edit</button>
+          <button className="ib" aria-label={`Delete ${a.name}`} onClick={() => setDeleting(a)}><Icon path={mdiDelete} /></button>
+        </div>
+      ))}
+      <div className="sr"><button className="btn" onClick={() => setEditing({})}><Icon path={mdiPlus} />Add action</button></div>
+      {editing && <ActionDialog action={editing} onClose={() => setEditing(null)} />}
+      {deleting && (
+        <Confirm
+          title={`Delete ${deleting.name}?`} text="The button disappears from the Dashboard." action="Delete"
+          onYes={() => run(() => remove(`/actions/${deleting.id}`))} onClose={() => setDeleting(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function Software() {
+  const update = useStore((s) => s.live?.update);
+  const [version, setVersion] = useState('');
+  useEffect(() => { get<{ version: string }>('/health').then((health) => setVersion(health.version), () => undefined); }, []);
+  const updating = update?.state === 'requested' || update?.state === 'running';
+  return (
+    <>
+      <div className="sr"><span style={{ flex: 1 }}>Version</span><span className="mut n">{version}</span></div>
+      {update ? (
+        <div className="sr">
+          <span style={{ flex: 1, minWidth: 180 }}>
+            Get the newest version<br />
+            <span className={update.state === 'failed' ? 'er small' : 'mut small'}>{update.message || 'HeatCut restarts, so do this while the machine stands still.'}</span>
+          </span>
+          <button className="btn pri" disabled={updating} onClick={() => run(() => post('/update'))}>{updating ? 'Updating…' : 'Update HeatCut'}</button>
+        </div>
+      ) : <div className="sr mut">Updates from here work only where HeatCut was installed with its installer.</div>}
+    </>
+  );
+}
+
+function Display() {
+  const theme = useStore((s) => s.theme);
+  return (
+    <div className="sr">
+      <span style={{ flex: 1 }}>Colours</span>
+      <div style={{ width: 260 }}><Seg label="Colours" value={theme} onChange={setTheme} options={[['dark', 'Dark'], ['light', 'Light']]} /></div>
+    </div>
+  );
+}

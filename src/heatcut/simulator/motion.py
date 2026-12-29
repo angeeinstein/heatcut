@@ -46,33 +46,38 @@ class Run:
     """Consecutive moves without a stop between them."""
 
     def __init__(
-        self, config: MachineConfig, moves: Sequence[Move], junction_deviation: float
+        self,
+        config: MachineConfig,
+        moves: Sequence[Move],
+        junction_deviation: float,
+        override: float = 1.0,
     ) -> None:
+        """`override` multiplies the speed of cuts, not of fast moves."""
         self.moves = list(moves)
-        self._segments = [self._segment(config, move) for move in moves]
+        self._segments = [self._segment(config, move, override) for move in moves]
         self._corner_speeds = [
             _corner_speed(a, b, junction_deviation)
             for a, b in zip(self._segments, self._segments[1:], strict=False)
         ]
 
     @staticmethod
-    def _segment(config: MachineConfig, move: Move) -> _Segment:
+    def _segment(config: MachineConfig, move: Move, override: float) -> _Segment:
         length = path_length(move.start, move.end)
         direction = tuple((move.end[axis] - move.start[axis]) / length for axis in Axis)
         shares = [(config.axis(a), abs(d)) for a, d in zip(Axis, direction, strict=True) if d]
         speed = min(axis.max_speed.value / share for axis, share in shares)
         if move.speed is not None:
-            speed = min(speed, move.speed)
+            speed = min(speed, move.speed * override)
         acceleration = min(axis.acceleration.value / share for axis, share in shares)
         return _Segment(length, direction, speed, acceleration)
 
-    def plan(self, first: int = 0, distance: float = 0.0) -> list[Phase]:
-        """Start from standstill at a point on the path and stop at the end of the run."""
+    def plan(self, first: int = 0, distance: float = 0.0, speed: float = 0.0) -> list[Phase]:
+        """Start with `speed` at a point on the path and stop at the end of the run."""
         segments = self._segments[first:]
         lengths = [segment.length for segment in segments]
         lengths[0] = max(0.0, lengths[0] - distance)
 
-        entry = [0.0, *self._corner_speeds[first:], 0.0]
+        entry = [min(speed, segments[0].speed), *self._corner_speeds[first:], 0.0]
         for i in range(len(segments) - 1, -1, -1):
             reachable = math.sqrt(entry[i + 1] ** 2 + 2 * segments[i].acceleration * lengths[i])
             entry[i] = min(entry[i], reachable)
@@ -85,6 +90,25 @@ class Run:
             offset = distance if i == 0 else 0.0
             phases += _trapezoid(first + i, offset, lengths[i], entry[i], entry[i + 1], segment)
         return phases
+
+    def plan_change(self, move: int, distance: float, speed: float) -> list[Phase]:
+        """Go on along the path after the speeds of this run were changed."""
+        phases: list[Phase] = []
+        while speed > self._segments[move].speed + _EPS:
+            segment = self._segments[move]
+            a = segment.acceleration
+            slowing = (speed**2 - segment.speed**2) / (2 * a)
+            remaining = max(0.0, segment.length - distance)
+            leave = segment.speed
+            if slowing > remaining:
+                leave = math.sqrt(speed**2 - 2 * a * remaining)
+            phases.append(Phase(move, distance, speed, -a, (speed - leave) / a))
+            distance, speed = distance + min(slowing, remaining), leave
+            if slowing > remaining:
+                if move == len(self._segments) - 1:
+                    return phases
+                move, distance = move + 1, 0.0
+        return phases + self.plan(move, distance, speed)
 
     def plan_stop(self, move: int, distance: float, speed: float) -> list[Phase]:
         """Slow down along the path. Never faster than the original plan at any point."""

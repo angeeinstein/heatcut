@@ -6,6 +6,7 @@ from heatcut.config.machine import (
     default_machine_path,
     iter_params,
     load_machine_config,
+    with_values,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "default_machine_path",
     "iter_params",
     "load_machine_config",
+    "with_values",
 ]

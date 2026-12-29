@@ -28,6 +28,21 @@ export interface StateMessage {
   target: 'simulator' | 'machine';
   update: UpdateStatus | null;
   events: LogEvent[];
+  revision: number; // changes when projects, materials or machine values must be loaded again
+  action: string | null; // name of the running quick action
+  job: Progress | null;
+}
+
+/** The cut that is running now. Times in seconds. */
+export interface Progress {
+  project: string | null;
+  started: number;
+  elapsed: number;
+  remaining: number;
+  fraction: number;
+  time_done: number;
+  speed_percent: number;
+  power_percent: number;
 }
 
 export type Shape =
@@ -43,16 +58,40 @@ export interface Job {
   left_face: [number, number][];
   right_face: [number, number][];
   holders: Position[];
+  times: number[]; // when the wire reaches each point, in seconds of cutting
   cutting_time: number;
 }
 
 export interface Param { value: number; unit: string; confidence: string; note: string }
-export interface MachineInfo { name: string; max_wire_power: number; params: Record<string, Param> }
+export interface MachineInfo { name: string; max_wire_power: number; letters: Record<Axis, string>; params: Record<string, Param> }
 
 export interface Connection {
   target: 'simulator' | 'machine';
   host: string;
   port: number;
+}
+
+export interface Material { id: string; name: string; speed: number; power: number; note: string }
+export interface Project { id: string; spec: JobSpec; material: string | null; changed: number }
+export interface QuickAction { id: string; name: string; lines: string[] }
+export interface CutRecord {
+  id: string;
+  project: string | null;
+  material: string;
+  spec: JobSpec;
+  target: Connection['target'];
+  started: number;
+  cutting_time: number;
+  result: 'finished' | 'cancelled' | 'stopped';
+  fraction: number;
+  note: string;
+}
+export interface Library {
+  projects: Project[];
+  materials: Material[];
+  actions: QuickAction[];
+  cuts: CutRecord[]; // oldest first
+  wire_changed: Partial<Record<Connection['target'], number>>;
 }
 
 export type Jog = { distance: Partial<Position>; speed: number };
@@ -78,3 +117,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const get = <T,>(path: string) => request<T>('GET', path);
 export const put = (path: string, body: unknown) => request<void>('PUT', path, body);
 export const post = <T = void,>(path: string, body?: unknown) => request<T>('POST', path, body);
+export const remove = (path: string) => request<void>('DELETE', path);
+
+/** crypto.randomUUID exists only on https pages, and HeatCut is usually opened over http. */
+export const newId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');

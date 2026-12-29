@@ -51,6 +51,9 @@ _STOP = 0x19
 _JOG_CANCEL = 0x85
 _EMERGENCY_STOP = 0x9F
 _HEARTBEAT = 0xC0
+_SPEED_OVERRIDE = {0x90: None, 0x91: 10, 0x92: -10, 0x93: 1, 0x94: -1}
+_POWER_OVERRIDE = {0x99: None, 0x9A: 10, 0x9B: -10, 0x9C: 1, 0x9D: -1}
+_OVERRIDE_RANGE = (50, 150)
 
 
 class State(Enum):
@@ -65,6 +68,11 @@ class State(Enum):
 
 
 _JOB_STATES = {State.RUNNING, State.PAUSING, State.PAUSED, State.REHEATING}
+
+
+def _overridden(value: int, change: int | None) -> int:
+    low, high = _OVERRIDE_RANGE
+    return 100 if change is None else min(high, max(low, value + change))
 
 
 @dataclass(slots=True)
@@ -120,7 +128,7 @@ class _Job:
     line: int = 1
     dwell: float = 0.0
     power: float = 0.0
-    """Power the job wants, also while the heater is off during a pause."""
+    """Power written in the job, also while the heater is off during a pause."""
     drop_when_stopped: bool = False
 
 
@@ -138,6 +146,9 @@ class Controller:
         self.alarm: int = AlarmCode.HOMING_REQUIRED
         self.homed: set[Axis] = set()
         self.heater_power = 0.0
+        self.speed_override = 100
+        """Percent. Applies to the cuts of the running job only."""
+        self.power_override = 100
         self.emergency_button = False
         self.last_job_moves: list[Move] = []
         """Moves of the running or last job, for display."""
@@ -209,6 +220,7 @@ class Controller:
         reheating = int(self.state is State.REHEATING)
         fields.append(f"HC:{self.heater_power:.1f},{voltage:.2f},{current:.3f},{reheating}")
         if progress := self.job_progress:
+            fields.append(f"Ov:{self.speed_override},100,{self.power_override}")
             fields.append("HCJ:{},{},{}".format(*progress))
         return f"<{'|'.join(fields)}>"
 
@@ -258,6 +270,10 @@ class Controller:
             self._raise_alarm(AlarmCode.EMERGENCY_STOP, "emergency stop")
         elif byte == _HEARTBEAT:
             self._link_age = 0.0
+        elif byte in _SPEED_OVERRIDE:
+            self._override_speed(_SPEED_OVERRIDE[byte])
+        elif byte in _POWER_OVERRIDE:
+            self._override_power(_POWER_OVERRIDE[byte])
         else:
             return False
         return True
@@ -362,6 +378,7 @@ class Controller:
         self.last_job_moves = [item for item in items if isinstance(item, Move)]
         self.job_count += 1
         self.heater_power = 0.0
+        self.speed_override = self.power_override = 100
         self._job = _Job(name, items, len(gcode.split("\n")))
         self.state = State.RUNNING
         self._next_item()
@@ -390,7 +407,7 @@ class Controller:
                         break
                     moves.append(move)
                     job.next_item += 1
-                run = Run(self.config, moves, self.settings.junction_deviation)
+                run = self._run(moves)
                 self._path = _Path(run, run.plan())
                 self._job_power(moves[0].power)
                 return
@@ -400,7 +417,36 @@ class Controller:
     def _job_power(self, power: float) -> None:
         assert self._job
         self._job.power = power
-        self.heater_power = power
+        self.heater_power = self._hot_power()
+
+    def _hot_power(self) -> float:
+        """Power for the job with the override, which never exceeds what the heater allows."""
+        assert self._job
+        limit = self.config.heater.max_power.value
+        return min(self._job.power * self.power_override / 100, limit)
+
+    def _run(self, moves: list[Move]) -> Run:
+        deviation = self.settings.junction_deviation
+        return Run(self.config, moves, deviation, self.speed_override / 100)
+
+    def _override_speed(self, change: int | None) -> None:
+        if not self._job:
+            return
+        self.speed_override = _overridden(self.speed_override, change)
+        path = self._path
+        if path:
+            path.run = self._run(path.run.moves)
+            if self.state is State.RUNNING and not path.finished:
+                phases = path.run.plan_change(path.move, path.distance, path.speed)
+                if phases:
+                    path.replace(phases)
+
+    def _override_power(self, change: int | None) -> None:
+        if not self._job:
+            return
+        self.power_override = _overridden(self.power_override, change)
+        if self.state in (State.RUNNING, State.REHEATING):
+            self.heater_power = self._hot_power()
 
     def _end_job(self) -> None:
         self.heater_power = 0.0
@@ -440,13 +486,13 @@ class Controller:
 
     def _apply_pause_power(self) -> None:
         assert self._job
-        self.heater_power = self._job.power * self.config.heater.pause_power_fraction.value
+        self.heater_power = self._hot_power() * self.config.heater.pause_power_fraction.value
 
     def _resume(self) -> None:
         if self.state is not State.PAUSED:
             return
         assert self._job
-        self.heater_power = self._job.power
+        self.heater_power = self._hot_power()
         self._reheat_left = self.config.heater.reheat_time.value if self._job.power else 0.0
         self.state = State.REHEATING
 

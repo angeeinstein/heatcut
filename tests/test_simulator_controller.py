@@ -1,3 +1,4 @@
+import math
 import re
 
 import pytest
@@ -327,7 +328,7 @@ def test_status_report_format() -> None:
     client.wait(10)
     assert re.fullmatch(
         r"<Run\|MPos:\d+\.\d{3},3\.000,3\.000,\d+\.\d{3}\|FS:300\.0,30\|H:1,15"
-        r"\|HC:30\.0,26\.10,1\.150,0\|HCJ:4,6,job\.nc>",
+        r"\|HC:30\.0,26\.10,1\.150,0\|Ov:100,100,100\|HCJ:4,6,job\.nc>",
         status(client),
     )
 
@@ -368,3 +369,73 @@ def test_control_bytes_split_across_packets() -> None:
     assert controller.take_output()[0].startswith("<Alarm:11|")
     controller.receive(b"\r\n")
     assert controller.take_output()[-1] == "ok"
+
+
+# --- Overrides ---
+
+
+def test_speed_and_power_can_be_changed_while_cutting() -> None:
+    client = homed()
+    client.byte(0x91)
+    client.start("G21 G90 G94\nM3 S30\nG1 X100 A100 F300\nG1 X300 A300\nG0 X500 A500\nM5")
+    client.wait(4)
+    path_speed = client.controller.speed
+    for _ in range(3):
+        client.byte(0x92)
+        client.byte(0x9A)
+    client.wait(2)
+    assert client.controller.speed == pytest.approx(0.7 * path_speed)
+    assert client.controller.heater_power == pytest.approx(39)
+    assert "|Ov:70,100,130|" in status(client)
+    for _ in range(9):
+        client.byte(0x91)
+        client.byte(0x9A)
+    client.wait(2)
+    assert client.controller.speed == pytest.approx(1.5 * path_speed)
+    assert client.controller.heater_power == pytest.approx(45)
+    client.byte("!")
+    client.wait_for(State.PAUSED)
+    client.byte(0x90)
+    client.byte("~")
+    client.wait(6)
+    assert client.controller.speed == pytest.approx(path_speed)
+    client.wait_for(State.IDLE)
+    assert client.controller.position.left_x == pytest.approx(500)
+    steps = [abs(b.left_x - a.left_x) for a, b in zip(client.path, client.path[1:], strict=False)]
+    assert max(steps) <= 30 * 0.05 + 1e-6
+
+
+def test_slowing_down_in_a_circle_stays_on_the_path() -> None:
+    def cut(change: bool) -> list[AxisPosition]:
+        client = homed()
+        points = [
+            f"X{200 + 40 * math.cos(i / 50 * math.tau):.4f} "
+            f"A{200 + 40 * math.cos(i / 50 * math.tau):.4f} "
+            f"Z{100 + 40 * math.sin(i / 50 * math.tau):.4f} "
+            f"Y{100 + 40 * math.sin(i / 50 * math.tau):.4f}"
+            for i in range(51)
+        ]
+        client.start(
+            "\n".join(["G21 G90 G94", f"G0 {points[0]}", "F600", *map("G1 ".__add__, points)])
+        )
+        while client.state is State.RUNNING:
+            client.wait(0.7)
+            if change:
+                client.byte(0x92 if int(client.controller.time) % 10 < 6 else 0x91)
+        return client.path
+
+    for position in cut(change=True)[600:]:
+        radius = math.hypot(position.left_x - 200, position.left_z - 100)
+        assert 39.8 < radius < 40.01
+
+
+def test_overrides_need_a_job_and_start_again_with_the_next_one() -> None:
+    client = homed()
+    client.byte(0x92)
+    assert client.controller.speed_override == 100
+    client.start(HOT_JOB)
+    client.byte(0x92)
+    assert client.controller.speed_override == 90
+    client.wait_for(State.IDLE)
+    client.start("G21 G90 G94\nG1 X100 A100 F300")
+    assert client.controller.speed_override == 100

@@ -16,6 +16,7 @@ from heatcut.backend.base import (
     MachineBackend,
     MachineState,
     MachineStatus,
+    Overrides,
     Program,
     ProgramProgress,
 )
@@ -34,6 +35,8 @@ STOP = b"\x19"
 JOG_CANCEL = b"\x85"
 EMERGENCY_STOP = b"\x9f"
 HEARTBEAT = b"\xc0"
+SPEED_STEPS = {10: b"\x91", -10: b"\x92", 1: b"\x93", -1: b"\x94"}
+POWER_STEPS = {10: b"\x9a", -10: b"\x9b", 1: b"\x9c", -1: b"\x9d"}
 
 _STATES = {
     "Idle": MachineState.IDLE,
@@ -62,6 +65,12 @@ _ERRORS = {
     61: "The job could not be transferred.",
     84: "The machine does not know this job.",
 }
+
+
+def _steps(change: int, codes: Mapping[int, bytes]) -> bytes:
+    sign = 1 if change > 0 else -1
+    tens, ones = divmod(abs(change), 10)
+    return codes[10 * sign] * tens + codes[sign] * ones
 
 
 class GrblHalBackend(MachineBackend):
@@ -202,6 +211,11 @@ class GrblHalBackend(MachineBackend):
             number, total, job = fields["HCJ"].split(",", 2)
             progress = ProgramProgress(name=job, line=int(number), total_lines=int(total))
 
+        overrides = None
+        if "Ov" in fields:
+            speed, _, heat = fields["Ov"].split(",")
+            overrides = Overrides(speed=int(speed), power=int(heat))
+
         state, message = self._parse_state(name, reheating == "1")
         return MachineStatus(
             state=state,
@@ -214,6 +228,7 @@ class GrblHalBackend(MachineBackend):
                 measured_current=float(current) if current else None,
             ),
             program=progress,
+            overrides=overrides,
             message=message,
         )
 
@@ -313,6 +328,12 @@ class GrblHalBackend(MachineBackend):
 
     async def resume(self) -> None:
         self._send(RESUME)
+
+    async def change_overrides(self, now: Overrides, wanted: Overrides) -> None:
+        self._send(
+            _steps(wanted.speed - now.speed, SPEED_STEPS)
+            + _steps(wanted.power - now.power, POWER_STEPS)
+        )
 
     async def cancel(self) -> None:
         # Homing cannot be stopped in a known position, so it needs a full reset.

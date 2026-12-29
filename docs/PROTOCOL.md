@@ -36,7 +36,14 @@ must therefore not appear in uploaded files; strip comments before uploading.
 | 0x19 | Stop: heater off, slow down along the path, drop the job or jog. Position is kept. Does not end homing |
 | 0x85 | Cancel a jog. Position is kept |
 | 0x9F | Emergency stop: stop at once, heater off, alarm 10. Leave it with 0x18 |
+| 0x90 | Cutting speed back to 100 %. Only during a job, and only for cuts, not for `G0` |
+| 0x91, 0x92, 0x93, 0x94 | Cutting speed +10, -10, +1, -1 percent of what the job says |
+| 0x99 | Heater power back to 100 %. Only during a job |
+| 0x9A, 0x9B, 0x9C, 0x9D | Heater power +10, -10, +1, -1 percent, never above the heater's limit |
 | 0xC0 | **HeatCut** heartbeat |
+
+Both percentages stay within 50 to 150 and start at 100 with every job. The bytes are grblHAL's
+feed and spindle overrides.
 
 ## Heartbeat (HeatCut)
 
@@ -89,6 +96,7 @@ repeated by `$F=`.
 | `Pn` | Axis letters whose home switch is triggered. Left out if none |
 | `H` | `1` if all axes are homed, then a bit mask (X = 1, Y = 2, Z = 4, A = 8) |
 | `HC` | **HeatCut** commanded W, measured V, measured A, `1` while reheating after a pause. V or A is empty if it cannot be measured |
+| `Ov` | Cutting speed, fast moves (always 100) and heater power in percent. Only while a job is active |
 | `HCJ` | **HeatCut** current line (from 1), number of lines, name. Only while a job is active, including pauses |
 
 | State | `MachineState` |
