@@ -17,11 +17,12 @@ export function NeedsPin() {
 
 const toggleLock = (unlocked: boolean) => run(() => (unlocked ? post('/admin/lock') : askForPin()));
 
+/** In the top bar. Phones have no room for it beside STOP; there it is in the settings only. */
 export function LockButton() {
   const unlocked = useAdmin((s) => s.unlocked);
   const name = unlocked ? 'Settings are unlocked. Lock them' : 'Settings are locked. Unlock them';
   return (
-    <button className={unlocked ? 'ib heat' : 'ib mut'} aria-label={name} title={name} onClick={() => toggleLock(unlocked)}>
+    <button className={unlocked ? 'ib hs heat' : 'ib hs mut'} aria-label={name} title={name} onClick={() => toggleLock(unlocked)}>
       <Icon path={unlocked ? mdiLockOpenVariantOutline : mdiLockOutline} />
     </button>
   );
