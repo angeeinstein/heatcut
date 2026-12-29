@@ -4,6 +4,7 @@ import { mdiCheckCircleOutline, mdiPrinter, mdiViewSequentialOutline } from '@md
 import type { FoamSize, Job, JobSpec, PanelInfo, Pin, Project } from './api';
 import { Dialog, Icon, NumberField } from './parts';
 import { useStore } from './store';
+import { TOUCHSCREEN } from './touchscreen';
 
 export type CutKind = NonNullable<JobSpec['cut']>;
 interface Step { panel: number; cut: CutKind; name: string }
@@ -158,7 +159,7 @@ function AssemblyPlan({ name, panels, onClose }: { name: string; panels: PanelIn
       <div className="row noprint">
         <span className="sp" />
         <button className="btn txt" onClick={onClose}>Close</button>
-        <button className="btn pri" onClick={() => window.print()}><Icon path={mdiPrinter} />Print</button>
+        {!TOUCHSCREEN && <button className="btn pri" onClick={() => window.print()}><Icon path={mdiPrinter} />Print</button>}
       </div>
     </Dialog>
   );
