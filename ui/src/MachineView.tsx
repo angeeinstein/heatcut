@@ -140,6 +140,7 @@ class Scene {
   private shown: Position | null = null;
   private target: Position | null = null;
   private dirty = true;
+  private state = '';
   private readonly observer: ResizeObserver;
 
   constructor(private readonly host: HTMLElement, private readonly info: MachineInfo) {
@@ -210,6 +211,11 @@ class Scene {
   }
 
   setMachine(position: Position | null, hot: boolean, instant: boolean): void {
+    // This comes several times a second, also while the machine stands still. Drawing the same picture
+    // again would keep a computer without a graphics card busy all the time.
+    const state = JSON.stringify([position && AXES.map((axis) => position[axis]), hot]);
+    if (state === this.state) return;
+    this.state = state;
     this.target = position;
     if (position && (!this.shown || instant)) this.shown = { ...position };
     this.wire.material.color = css(hot ? '--hot' : '--w');
