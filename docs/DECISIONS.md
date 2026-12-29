@@ -218,3 +218,13 @@ comes back in line with the next edge, so it passes the corner straight and at f
 simulator's uncalibrated physics the error at the corners of a box falls from 0.07 to 0.01 mm. It
 needs a larger block and a little more time. New projects use 5 mm, existing ones stay as they
 were. Inner corners are not changed, because a bow there would cut into the part.
+
+## 2026-12-29: The towers run ahead to make up for the lag of the wire
+
+The wire follows the towers like a delay, so HeatCut puts them ahead of the wanted path by the lag,
+in the direction of travel. In curves they swing out, and at corners they jump to the new direction.
+Slowing down instead would widen the gap and cost time. In the simulator, with foam that holds the
+wire back ten times more than the uncalibrated default (1.6 mm of lag), the error at the corners of
+a box falls from 0.7 to below 0.05 mm, apart from the corner where the wire comes in. There the
+towers do not run ahead, because the wire is hotter than usual and would cut into the part. 0.2 mm
+of foam stays instead. Without a value for the lag, nothing is corrected.

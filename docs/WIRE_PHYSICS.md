@@ -37,13 +37,20 @@ keeps widening its hole.
 
 ## Wire lag
 
+Code: `src/heatcut/lag.py` (shape of the bow), `src/heatcut/slicer/lag.py` (making up for it).
+
 The foam holds the wire back, so its middle trails behind the towers and rounds off corners. The
-bow is taken as a parabola. Spring tension pulls it straight; the foam resists with
+bow is a parabola inside the foam and straight outside, and deeper in a wider block. Spring tension pulls it straight; the foam resists with
 
     drag * u / (fastest - u)
 
 where `u` is the wire speed and `fastest` the speed at which the slot is only as wide as the
 wire. A wire that is too cold or too fast is stretched until it breaks.
+
+The slicer moves the towers ahead of the wire to make up for this, if the material has a value for
+the lag. A straight correction cannot remove a bow: it is right for the mean of the middle and the
+faces of the block, so a part of the lag remains, more in a wide block. The lag of a material is
+given for foam along the whole wire, and converted to the width of the block.
 
 ## Left out
 

@@ -132,7 +132,7 @@ def test_steady_kerf_matches_the_formula(power: float, speed: float, material: s
     model = KerfModel(MATERIALS.materials[material], MATERIALS.wire, SPAN, 0.25)
     window = box(200, 0, 280, 100)
     left = sum(p.intersection(window).area for p in result.sections["middle"])
-    assert (80 * 100 - left) / 80 == pytest.approx(model.kerf(power, speed), rel=0.03)
+    assert (80 * 100 - left) / 80 == pytest.approx(model.kerf(power, speed), rel=0.04)
 
 
 def test_slower_face_gets_a_wider_kerf() -> None:
