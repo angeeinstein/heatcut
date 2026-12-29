@@ -1,4 +1,4 @@
-"""Runs an update, or looks for one, when HeatCut asks for it.
+"""Does what HeatCut asks for and needs root for: updates, and restarting or shutting down.
 
 HeatCut has no root rights. It creates a file in REQUESTS; heatcut-update.path notices it and
 starts heatcut-update.service, which runs this as root (./heatcut update-job). The results are in
@@ -7,10 +7,12 @@ OUTPUT, which only root can write and HeatCut reads:
   status.json  the update: state, step, result
   log.txt      everything the update printed
   check.json   the newer versions that the last check found
+  power.json   whether the computer is about to restart or shut down
 
 Uses only Python's standard library, because it runs before HeatCut's packages are installed.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -24,6 +26,8 @@ REQUESTS = Path("/var/lib/heatcut/update")
 OUTPUT = Path("/run/heatcut-update")
 SETTINGS = Path("/etc/heatcut/heatcut.env")
 MAX_COMMITS = 50
+POWER = {"restart": "reboot", "shutdown": "poweroff"}
+POWER_REQUEST_TIMEOUT_S = 60
 
 COLOURS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 TASK = re.compile(r"^TASK \[(?:\w+ : )?(.*?)\] \**$")
@@ -138,11 +142,34 @@ def check():
     return process.returncode == 0
 
 
+def power(action):
+    status = {"state": "running", "action": action, "message": "", "finished_at": None}
+    write("power.json", status)
+    time.sleep(1)  # so that the answer still reaches the browser
+    # An update from a terminal must not be cut off. It holds this lock (hold_lock in ./heatcut).
+    with open(HEATCUT.parent / ".hc.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            error = "An update or repair is running in a terminal. Try again when it has finished."
+        else:
+            command = ["systemctl", POWER[action]]
+            process = subprocess.run(command, capture_output=True, text=True, errors="replace")
+            print(process.stdout + process.stderr, flush=True)
+            error = process.returncode and "The computer refused. The reason: ./heatcut logs update"
+    state = "failed" if error else "done"
+    write(
+        "power.json", {**status, "state": state, "message": error or "", "finished_at": time.time()}
+    )
+    return not error
+
+
 def ended():
     """Runs whenever the service ends: work that was killed must not look as if it still runs."""
     for name, message, end in (
         ("status.json", "The update was interrupted. Start it again.", "finished_at"),
         ("check.json", "The check was interrupted. Start it again.", "checked_at"),
+        ("power.json", "This was interrupted. Try again.", "finished_at"),
     ):
         content = read(name)
         if content.get("state") == "running":
@@ -157,6 +184,14 @@ def main():
         if os.path.lexists(REQUESTS / name):
             take_request(name)
             return 0 if work() else 1
+    for action in POWER:
+        try:
+            age = time.time() - os.lstat(REQUESTS / action).st_mtime
+        except FileNotFoundError:
+            continue
+        take_request(action)  # first, or the computer would restart again and again
+        if age < POWER_REQUEST_TIMEOUT_S:  # an old one was forgotten, and nobody expects it now
+            return 0 if power(action) else 1
     return 0
 
 

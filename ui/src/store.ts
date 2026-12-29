@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { NoPin } from './admin';
-import type { Axis, Foam, Job, Jog, Library, MachineInfo, StateMessage, UpdateStatus } from './api';
+import type { Axis, Foam, Job, Jog, Library, MachineInfo, PowerStatus, StateMessage, UpdateStatus } from './api';
 import { get as fetchJson, post } from './api';
 
 export type Theme = 'dark' | 'light';
@@ -10,6 +10,7 @@ interface Store {
   online: boolean; // connected to HeatCut itself, not to the machine
   live: StateMessage | null;
   update: UpdateStatus | null; // kept while HeatCut restarts during an update
+  power: PowerStatus | null; // kept while the computer restarts or is off
   info: MachineInfo | null;
   library: Library | null;
   job: Job | null; // the last started cut
@@ -35,6 +36,7 @@ export const useStore = create<Store>(() => ({
   online: false,
   live: null,
   update: null,
+  power: null,
   info: null,
   library: null,
   job: null,
@@ -149,6 +151,7 @@ function receive(live: StateMessage): void {
   set((s) => ({
     live,
     update: live.update,
+    power: live.power,
     online: true,
     finished: s.finished || (!live.job && !!before?.job),
     heat: [...s.heat.filter((h) => h.time > now - 60), { time: now, power: live.machine?.heater.commanded_power ?? 0 }],

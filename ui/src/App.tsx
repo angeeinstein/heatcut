@@ -127,7 +127,19 @@ function Banner() {
   const online = useStore((s) => s.online);
   const live = useStore((s) => s.live);
   const updating = useStore((s) => s.update?.state === 'running');
+  const power = useStore((s) => s.power);
   const machine = live?.machine;
+  if (power && ['requested', 'running', 'done'].includes(power.state)) {
+    return (
+      <div className="banner crit" role="status">
+        <span>
+          {power.action === 'restart' ? 'The computer is restarting. This page connects again by itself, usually within a minute or two.'
+            : online ? 'The computer is shutting down.' : 'The computer was shut down. Switch it on again to use HeatCut.'}
+          {!online && ' Nothing on this screen is live, and STOP does not work.'}
+        </span>
+      </div>
+    );
+  }
   if (!online) {
     return <div className="banner crit"><span>{updating ? 'HeatCut is restarting for the update.' : 'No connection to HeatCut.'} Nothing on this screen is live, and STOP does not work.</span></div>;
   }

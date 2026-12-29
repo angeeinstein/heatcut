@@ -1,7 +1,9 @@
 """The script that systemd runs as root, with a stand-in for ./heatcut."""
 
+import fcntl
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -87,3 +89,39 @@ def test_check(job: Any) -> None:
 
 def test_script_needs_no_packages() -> None:
     subprocess.run([sys.executable, "-I", "-S", str(SCRIPT), "ended"], check=True)
+
+
+@pytest.fixture
+def systemctl(job: Any, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        assert not any((job.REQUESTS / action).exists() for action in job.POWER)
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(job.subprocess, "run", run)
+    monkeypatch.setattr(job.time, "sleep", lambda _: None)
+    return calls
+
+
+@pytest.mark.parametrize(("action", "verb"), [("restart", "reboot"), ("shutdown", "poweroff")])
+def test_power(job: Any, systemctl: list[list[str]], action: str, verb: str) -> None:
+    assert run(job, action, "") == 0
+    assert systemctl == [["systemctl", verb]]
+    assert job.read("power.json")["state"] == "done"
+
+
+def test_power_waits_for_an_update_in_a_terminal(job: Any, systemctl: list[list[str]]) -> None:
+    with open(job.HEATCUT.parent / ".hc.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert run(job, "shutdown", "") == 1
+    assert systemctl == [] and "terminal" in job.read("power.json")["message"]
+
+
+def test_forgotten_power_request_is_dropped(job: Any, systemctl: list[list[str]]) -> None:
+    request = job.REQUESTS / "shutdown"
+    request.touch()
+    os.utime(request, (0, 0))
+    assert job.main() == 0
+    assert systemctl == [] and not request.exists()

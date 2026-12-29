@@ -29,10 +29,13 @@ export interface UpdateStatus {
   step_number: number;
   step_count: number; // 0: not known yet
   started_at: number | null;
+  finished_at: number | null;
   elapsed: number;
+  restart_needed: boolean; // of the whole computer, after an update of a system package
   installed: { commit: string; date: string; branch: string };
   check: { state: JobState; message: string; checked_at: number | null; count: number };
 }
+export interface PowerStatus { state: JobState; action: 'restart' | 'shutdown'; message: string }
 /** The newest changes that are not installed yet, newest first. */
 export interface UpdateCheck { commits: { commit: string; date: string; subject: string }[] }
 export interface LogPart { run: number | null; offset: number; text: string }
@@ -44,6 +47,7 @@ export interface StateMessage {
   target: 'simulator' | 'machine';
   time_factor: number; // above 1 only while the simulator runs faster than real time
   update: UpdateStatus | null;
+  power: PowerStatus | null; // of the computer that runs HeatCut
   events: LogEvent[];
   revision: number; // changes when projects, materials or machine values must be loaded again
   action: string | null; // name of the running quick action

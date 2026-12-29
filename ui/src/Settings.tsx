@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  mdiArrowAll, mdiArrowLeft, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiDotsGrid, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiLockOutline, mdiPlus,
+  mdiArrowAll, mdiArrowLeft, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiDotsGrid, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiLockOutline, mdiPlus, mdiPower,
   mdiThemeLightDark, mdiUpdate,
 } from '@mdi/js';
 import { ActionDialog } from './ActionDialog';
@@ -8,6 +8,7 @@ import type { Connection, Param, QuickAction, UsbDevice } from './api';
 import { get, put, remove } from './api';
 import { Confirm, Icon, Seg, toNumber } from './parts';
 import { AdminPin, NeedsPin } from './Pin';
+import { Power } from './Power';
 import { Software } from './Software';
 import { go, run, setTheme, showError, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
@@ -25,7 +26,8 @@ const SECTIONS: Record<string, [string, string, string, () => React.ReactNode]> 
   table: ['Table', mdiDotsGrid, 'Holes for pins that foam is pushed against. With a distance of 0, HeatCut only gives the place in mm.', () => <Values filter={(path) => path.startsWith('table.')} />],
   actions: ['Quick actions', mdiGestureTapButton, 'The buttons on the Dashboard.', () => <Actions />],
   software: ['Software update', mdiUpdate, 'New versions of HeatCut.', () => <Software />],
-  pin: ['Admin PIN', mdiLockOutline, 'Everybody can look at the settings. Changing them needs this PIN, and so do materials, quick actions and updates.', () => <AdminPin />],
+  pin: ['Admin PIN', mdiLockOutline, 'Everybody can look at the settings. Changing them needs this PIN, and so do materials, quick actions, updates, and restarting or shutting down.', () => <AdminPin />],
+  power: ['Restart and shut down', mdiPower, 'The computer that runs HeatCut.', () => <Power />],
   display: ['Display', mdiThemeLightDark, 'Only for this browser.', () => <Display />],
 };
 

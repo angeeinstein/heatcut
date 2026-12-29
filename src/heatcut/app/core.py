@@ -17,7 +17,7 @@ from heatcut.app.controller import ActiveJob, MachineController, Result
 from heatcut.app.library import CutRecord, LibraryStore, Material, Project, new_id, step_files
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
-from heatcut.app.updates import Installed, Updater
+from heatcut.app.updates import Installed, PowerAction, Updater
 from heatcut.app.usb import UsbSticks
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
@@ -318,7 +318,9 @@ class Core:
         self.controller.reconnect()
 
     def _locked(self) -> str | None:
-        return "HeatCut is being updated." if self.updater.in_progress else None
+        if self.updater.in_progress:
+            return "HeatCut is being updated."
+        return "The computer is restarting or shutting down." if self.updater.stopping else None
 
     async def _connect(self) -> MachineBackend:
         connection = self.settings.current.connection
@@ -372,7 +374,23 @@ class Core:
             raise CommandRejected("The machine is moving. Update when it has finished.")
         if self.updater.in_progress:
             raise CommandRejected("An update is already running.")
+        if self.updater.stopping:
+            raise CommandRejected("The computer is restarting or shutting down.")
         self.updater.request()
+
+    async def request_power(self, action: PowerAction) -> None:
+        if not self.updater.available:
+            raise CommandRejected("This copy was not installed with the installer.")
+        if self.controller.busy:
+            raise CommandRejected("The machine is moving. Try again when it has finished.")
+        if self.updater.in_progress:
+            raise CommandRejected("An update is running. Try again when it has finished.")
+        if self.updater.stopping:
+            raise CommandRejected("The computer is already restarting or shutting down.")
+        self.updater.request_power(action)
+        status = self.controller.status
+        if status and status.heater.commanded_power > 0:
+            await self.controller.set_heater_power(0)
 
     async def request_update_check(self) -> None:
         """Only looks, so it is allowed during a cut."""

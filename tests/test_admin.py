@@ -40,6 +40,8 @@ def seconds(client: TestClient) -> int:
         ("PUT", "/api/actions", {"id": "a", "name": "A", "lines": ["M5"]}),
         ("DELETE", "/api/actions/park", None),
         ("POST", "/api/update", None),
+        ("POST", "/api/power/restart", None),
+        ("POST", "/api/power/shutdown", None),
         ("PUT", "/api/admin/pin", {"pin": "0000"}),
     ],
 )

@@ -4,6 +4,7 @@ import type { LogPart, UpdateCheck, UpdateStatus } from './api';
 import { get, post } from './api';
 import { clock, Confirm, day, Icon } from './parts';
 import { NeedsPin } from './Pin';
+import { PowerButton } from './Power';
 import { run, showError, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
 
@@ -24,6 +25,15 @@ export function Software() {
         </span>
         <span className="n">{version}{commit && ` (${commit.slice(0, 7)})`}</span>
       </div>
+      {update?.restart_needed && (
+        <div className="sr" role="status">
+          <span style={{ flex: 1, minWidth: 180 }}>
+            <span className="heat">A restart is needed</span><br />
+            <span className="mut small">A system package was updated. It takes effect after a restart of the computer that runs HeatCut.</span>
+          </span>
+          <PowerButton action="restart" />
+        </div>
+      )}
       {update ? <Update update={update} /> : <div className="sr mut">Updates from here work only where HeatCut was installed with its installer.</div>}
     </>
   );
@@ -38,7 +48,16 @@ function Update({ update }: { update: UpdateStatus }) {
   const checking = busy(check.state);
   const found = check.state === 'done' && check.count > 0;
   const failed = update.state === 'failed';
-  const logOpen = shown || update.state === 'running' || failed;
+  const running = update.state === 'running';
+  // The log of an earlier update stays folded, so that it does not look like a running one. Only
+  // a failure that one has just watched leaves it open.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (running) setShown(false);
+    else if (wasRunning.current && failed) setShown(true);
+    wasRunning.current = running;
+  }, [running, failed]);
+  const logOpen = shown || running;
 
   const about = check.state === 'failed' ? check.message
     : check.state !== 'done' ? 'Look for a newer version on the internet.'
@@ -65,17 +84,24 @@ function Update({ update }: { update: UpdateStatus }) {
       {update.state !== 'idle' && (
         <div className="sr" role="status">
           {updating ? <Progress update={update} online={online} /> : (
-            <span className={failed ? 'er' : 'ok'} style={{ flex: 1, minWidth: 180 }}>{update.message}</span>
+            <span style={{ flex: 1, minWidth: 180 }}>
+              Last update{update.finished_at !== null && `: ${day(update.finished_at)}`}
+              <br /><span className={failed ? 'er small' : 'ok small'}>{update.message}</span>
+            </span>
           )}
-          {!logOpen && update.started_at !== null && <button className="btn txt" onClick={() => setShown(true)}>Show log</button>}
+          {!running && update.started_at !== null && (
+            <button className="btn txt" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide log' : 'Show log'}</button>
+          )}
         </div>
       )}
-      {logOpen && update.started_at !== null && <Log run={update.started_at} />}
+      {logOpen && update.started_at !== null && (
+        <Log run={update.started_at} title={running ? 'Log of the running update' : `Log of the last update, started: ${day(update.started_at)}`} />
+      )}
       {confirming && (
         <Confirm
           title="Install the update?" action="Install update"
           text="This takes a few minutes. The machine cannot be used until it is finished, and HeatCut restarts by itself. Settings and projects are kept."
-          onYes={() => { setShown(true); void run(() => post('/update')); }} onClose={() => setConfirming(false)}
+          onYes={() => run(() => post('/update'))} onClose={() => setConfirming(false)}
         />
       )}
     </>
@@ -111,7 +137,7 @@ function Changes({ count }: { count: number }) {
 }
 
 /** Everything the update printed. Follows new lines, unless one has scrolled up to read. */
-function Log({ run: started }: { run: number }) {
+function Log({ run: started, title }: { run: number; title: string }) {
   const [text, setText] = useState('');
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
@@ -153,11 +179,11 @@ function Log({ run: started }: { run: number }) {
   return (
     <>
       <div className="sr" style={{ minHeight: 0, padding: '4px 4px 4px 16px' }}>
-        <span className="mut" style={{ flex: 1 }}>Log of the update</span>
+        <span className="mut" style={{ flex: 1 }}>{title}</span>
         {!TOUCHSCREEN && <button className="btn txt" onClick={copy}><Icon path={mdiContentCopy} />Copy log</button>}
       </div>
       <pre
-        ref={box} className="log" tabIndex={0} aria-label="Log of the update"
+        ref={box} className="log" tabIndex={0} aria-label={title}
         onScroll={(e) => { const b = e.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 30; }}
       >{text}</pre>
     </>

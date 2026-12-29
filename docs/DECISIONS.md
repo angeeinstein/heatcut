@@ -401,3 +401,13 @@ both, so only opening the connection differs.
   protocol, so its version is 2.
 - A grblHAL board without HeatCut's plugin is refused. A mode only for moving, without the wire, was
   not built.
+
+## 2026-12-29: Restart and shut down from the interface, like windtunnel-controller
+
+Owner's request. They use the way of the updates: a request file, and `tools/update_job.py` as root.
+
+- They need the admin PIN and a confirmation, and are refused while the machine moves or an update
+  runs, also one from a terminal. From the request on, nothing can be started.
+- A request that nobody picked up for a minute is dropped, so it cannot switch the computer off later.
+- The log of an earlier update is folded and dated. Before, it opened as soon as an update was
+  confirmed, before the PIN, and looked like a running one.

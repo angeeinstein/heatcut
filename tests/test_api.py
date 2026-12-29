@@ -129,7 +129,36 @@ def test_update_request_blocks_the_machine_until_it_is_finished(
     assert client.post("/api/job/start", json=JOB).status_code == 204
 
 
-def test_check_for_updates(core: Core, client: TestClient, tmp_path: Path) -> None:
+def test_restart_and_shutdown(core: Core, client: TestClient, tmp_path: Path) -> None:
+    wait(client, connected=True)
+    assert client.post("/api/power/explode").status_code == 422
+    assert client.post("/api/job/start", json=JOB).status_code == 204
+    wait(client, job_active=True)
+    assert client.post("/api/power/shutdown").status_code == 409
+    assert client.post("/api/cancel").status_code == 204
+    wait(client, job_active=False)
+    requests = tmp_path / "data" / "update"
+    assert not (requests / "shutdown").exists()
+
+    assert client.post("/api/power/shutdown").status_code == 204
+    assert (requests / "shutdown").exists() and not (requests / "restart").exists()
+    for path in ("/api/home", "/api/update", "/api/power/restart"):
+        assert client.post(path).status_code == 409
+    with client.websocket_connect("/api/ws") as socket:
+        power = socket.receive_json()["power"]
+    assert (power["state"], power["action"]) == ("requested", "shutdown")
+    # The service refused it, so HeatCut can be used again.
+    (requests / "shutdown").unlink()
+    refused = {"state": "failed", "action": "shutdown", "message": "No.", "finished_at": 5}
+    (tmp_path / "power.json").write_text(json.dumps(refused))
+    assert client.post("/api/job/start", json=JOB).status_code == 204
+
+
+def test_check_for_updates(
+    core: Core, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    restart = tmp_path / "reboot-required"
+    monkeypatch.setattr("heatcut.app.updates.RESTART_NEEDED", restart)
     wait(client, connected=True)
     assert client.post("/api/job/start", json=JOB).status_code == 204
     wait(client, job_active=True)
@@ -145,8 +174,11 @@ def test_check_for_updates(core: Core, client: TestClient, tmp_path: Path) -> No
     assert client.get("/api/update/check").json()["commits"] == [commit]
     with client.websocket_connect("/api/ws") as socket:
         update = socket.receive_json()["update"]
-    assert update["installed"]["commit"] == "a1"
+    assert update["installed"]["commit"] == "a1" and not update["restart_needed"]
     assert update["check"]["count"] == 1 and "commits" not in update["check"]
+    restart.touch()
+    with client.websocket_connect("/api/ws") as socket:
+        assert socket.receive_json()["update"]["restart_needed"]
     # A check from before the last update says nothing about this version.
     file.write_text(json.dumps({**result, "installed": "a0"}))
     assert client.get("/api/update/check").json()["state"] == "idle"

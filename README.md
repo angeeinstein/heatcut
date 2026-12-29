@@ -55,6 +55,9 @@ In the checkout (`~/heatcut`):
 The same is in HeatCut under Settings, Software update: it looks for a new version, lists what
 changed, and shows the progress and the full log while it installs.
 
+Settings, Restart and shut down, does that for the whole computer (or container). It needs the
+admin PIN and is refused while the machine moves or an update runs.
+
 Updates restart HeatCut, so they are refused while a job runs. Settings and jobs are in
 `/var/lib/heatcut` and are never touched by an update. Settings of the machine itself, such as the
 port, go in `config/local.yml`; all of them are described in
@@ -137,7 +140,7 @@ uv run ruff check
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
 - `tools/usb_stick.py`, `src/heatcut/app/usb.py`: USB sticks in the computer that runs HeatCut
 - `ui/src/files.tsx`: use `pickFile` wherever a file is opened, so that it also works from those sticks
-- `install.sh`, `heatcut`, `ansible/`, `tools/update_job.py`: installer and updates; check changes with `shellcheck install.sh heatcut`
+- `install.sh`, `heatcut`, `ansible/`, `tools/update_job.py`: installer, updates, restart and shutdown; check changes with `shellcheck install.sh heatcut`
   and `ansible-lint -c ansible/ansible-lint.yml ansible/site.yml`
 - `ui/`: browser interface; `npm run dev` there reloads on every change
 - [Decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md)

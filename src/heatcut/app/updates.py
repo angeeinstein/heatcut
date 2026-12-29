@@ -1,4 +1,4 @@
-"""Asks the system to update HeatCut or to look for updates, and reports how that is going.
+"""Asks the system for updates and to restart or shut down, and reports how that is going.
 
 HeatCut runs without administrator rights. It only leaves a request file; a system service
 installed with it notices the file, does the work and writes files that HeatCut can only read
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, get_args
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -18,7 +18,11 @@ REQUEST_TIMEOUT_S = 60.0
 
 LOG_CHUNK = 200_000
 
+RESTART_NEEDED = Path("/run/reboot-required")
+"""Debian creates this when a system package was updated that needs a restart of the computer."""
+
 State = Literal["idle", "requested", "running", "done", "failed"]
+PowerAction = Literal["restart", "shutdown"]
 
 
 class _Report(BaseModel):
@@ -76,6 +80,15 @@ class Installed(BaseModel):
     """Empty after going back to an earlier version."""
 
 
+class PowerStatus(_Report):
+    action: PowerAction = "restart"
+    finished_at: float | None = None
+
+    @property
+    def ended_at(self) -> float | None:
+        return self.finished_at
+
+
 class LogPart(BaseModel):
     run: float | None
     """Which update the log is from."""
@@ -96,6 +109,10 @@ class Updater:
         """False for a development copy, which is not managed by the installer."""
         return self._status_file is not None
 
+    @property
+    def restart_needed(self) -> bool:
+        return RESTART_NEEDED.exists()
+
     def status(self) -> UpdateStatus:
         status = self._report(UpdateStatus, "request", self._status_file)
         if status.started_at is not None:
@@ -108,6 +125,24 @@ class Updater:
         if check.state == "done" and check.installed != self.installed.commit:
             return UpdateCheck()  # from before the last update
         return check
+
+    def power(self) -> PowerStatus:
+        file = self._status_file and self._status_file.with_name("power.json")
+        status = PowerStatus()
+        for action in get_args(PowerAction):
+            found = self._report(PowerStatus, action, file)
+            if found.state == "requested":
+                return found.model_copy(update={"action": action})
+            if found.state != "idle":
+                status = found
+        if status.state == "done" and time.time() - (status.finished_at or 0) > REQUEST_TIMEOUT_S:
+            return PowerStatus()  # something held it up, and HeatCut still runs
+        return status
+
+    @property
+    def stopping(self) -> bool:
+        """The computer is about to restart or shut down."""
+        return self.power().state in ("requested", "running", "done")
 
     def _report(self, kind: type[Report], request: str, file: Path | None) -> Report:
         if file is None:
@@ -157,6 +192,9 @@ class Updater:
 
     def request_check(self) -> None:
         self._ask("check")
+
+    def request_power(self, action: PowerAction) -> None:
+        self._ask(action)
 
     def _ask(self, request: str) -> None:
         self._ignored.pop(request, None)

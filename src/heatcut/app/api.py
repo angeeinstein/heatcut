@@ -25,7 +25,7 @@ from heatcut.app.core import Core, MachineValueError
 from heatcut.app.gcode import GcodeError, Reader, read_lines
 from heatcut.app.library import Id, Material, Project, QuickAction, Target
 from heatcut.app.settings import Connection
-from heatcut.app.updates import LogPart, UpdateCheck, Updater
+from heatcut.app.updates import LogPart, PowerAction, UpdateCheck, Updater
 from heatcut.app.usb import UsbError, UsbFolder
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
@@ -160,6 +160,7 @@ def state_message(core: Core) -> dict[str, Any]:
         "target": core.settings.current.connection.target,
         "time_factor": core.time_factor,
         "update": _update_message(core.updater) if core.updater.available else None,
+        "power": core.updater.power().model_dump() if core.updater.available else None,
         "usb": [stick.model_dump() for stick in core.usb.list()],
         "events": [
             {"id": e.id, "time": e.time, "level": e.level, "text": e.text}
@@ -172,6 +173,7 @@ def _update_message(updater: Updater) -> dict[str, Any]:
     return {
         **updater.status().model_dump(),
         "installed": updater.installed.model_dump(),
+        "restart_needed": updater.restart_needed,
         "check": updater.check().model_dump(exclude={"commits"}),
     }
 
@@ -252,6 +254,10 @@ def _routes(core: Core) -> APIRouter:
         run: float | None = None, offset: Annotated[int, Field(ge=0)] = 0
     ) -> LogPart:
         return core.updater.log(run, offset)
+
+    @router.post("/power/{action}", dependencies=[ADMIN])
+    async def power(action: PowerAction) -> Response:
+        return await done(core.request_power(action))
 
     @router.get("/machine")
     async def machine() -> dict[str, Any]:
