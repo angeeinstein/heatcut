@@ -16,11 +16,11 @@ export function Software() {
   return (
     <>
       <div className="sr">
-        <span style={{ flex: 1 }}>Installed version</span>
-        <span className="n" style={{ textAlign: 'right' }}>
-          {version}{commit && ` (${commit.slice(0, 7)})`}
+        <span style={{ flex: 1, minWidth: 180 }}>
+          Installed version
           {date && <><br /><span className="mut small">{new Date(date).toLocaleString()}{branch && `, branch ${branch}`}</span></>}
         </span>
+        <span className="n">{version}{commit && ` (${commit.slice(0, 7)})`}</span>
       </div>
       {update ? <Update update={update} /> : <div className="sr mut">Updates from here work only where HeatCut was installed with its installer.</div>}
     </>
