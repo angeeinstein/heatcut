@@ -164,6 +164,12 @@
   changed_when: true
   notify: Restart HeatCut
 
+# uv keeps the downloaded packages in its cache, so a repair without internet still works.
+- name: Remove the environment used for downloading
+  ansible.builtin.file:
+    path: /var/cache/heatcut/venv
+    state: absent
+
 - name: Remember the fingerprint of the installed dependencies
   ansible.builtin.copy:
     dest: /opt/heatcut/venv/.hc-stamp

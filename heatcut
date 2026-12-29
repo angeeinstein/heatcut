@@ -256,7 +256,8 @@ cmd_update() {
   if [[ "$before" != "$after" ]]; then
     echo "$before" | as_admin tee "$PREVIOUS" >/dev/null
     echo "New changes:"
-    git_admin log --oneline --no-decorate -n 30 "$before..$after"
+    # Without the pager: in a small window it would wait for a key.
+    git_admin --no-pager log --oneline --no-decorate -n 30 "$before..$after"
     echo "(./heatcut rollback goes back to ${before:0:10})"
   else
     echo "Already up to date."
