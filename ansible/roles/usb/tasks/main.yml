@@ -35,10 +35,9 @@
       # Managed by HeatCut (ansible/roles/usb).
       ACTION=="remove", GOTO="heatcut_end"
       SUBSYSTEM!="block", GOTO="heatcut_end"
-      SUBSYSTEMS!="usb", GOTO="heatcut_end"
-      ENV{UDISKS_AUTO}="0"
+      SUBSYSTEMS=="usb", ENV{UDISKS_AUTO}="0"
       ENV{ID_PART_ENTRY_TYPE}=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b", GOTO="heatcut_end"
-      ENV{ID_FS_USAGE}=="filesystem|crypto", TAG+="systemd", ENV{SYSTEMD_WANTS}+="heatcut-usb@%k.service"
+      SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem|crypto", TAG+="systemd", ENV{SYSTEMD_WANTS}+="heatcut-usb@%k.service"
       LABEL="heatcut_end"
     mode: "0644"
   notify: Look for USB sticks
