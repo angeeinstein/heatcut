@@ -337,10 +337,10 @@ def test_other_lines() -> None:
     client = Client()
     assert client.send("") == "ok"
     assert client.send("$I") == "ok"
-    assert "[HEATCUT:1]" in client.messages
+    assert "[HEATCUT:2]" in client.messages
     assert client.send("$FOO") == "error:3"
     assert client.send("G1 X10") == "error:9"
-    assert client.send("$HCU=bad name,3") == "error:1"
+    assert client.send("$HCU=bad name,3,00000000") == "error:1"
     assert client.send("$J=" + "X" * 300) == "error:1"
     assert client.send("ä") == "error:1"
     assert client.send("$I\r") == "ok"
@@ -348,18 +348,25 @@ def test_other_lines() -> None:
 
 def test_upload_timeout_reset_and_alarm() -> None:
     client = homed()
-    assert client.send("$HCU=a,3") == "ok"
+    assert client.send("$HCU=a,3,c3a105a5") == "ok"
     client.wait(6)
     assert client.messages[-1] == "error:61"
-    assert client.send("$HCU=a,3") == "ok"
+    assert client.send("$HCU=a,3,c3a105a5") == "ok"
     client.controller.press_emergency_stop(True)
     client.controller.take_output()
-    assert [client.send("G21") for _ in range(3)] == ["", "", "ok"]
+    assert [client.send("G21") for _ in range(3)] == ["ok", "ok", "ok"]
     client.controller.press_emergency_stop(False)
     client.byte(0x18)
-    assert client.send("$HCU=a,3") == "ok"
+    assert client.send("$HCU=a,3,c3a105a5") == "ok"
     client.byte(0x18)
     assert client.send("$I") == "ok"
+
+
+def test_damaged_upload_is_refused() -> None:
+    client = homed()
+    assert client.send("$HCU=a,3,c3a105a5") == "ok"
+    assert [client.send(line) for line in ("G21", "G2", "G21")] == ["ok", "ok", "error:61"]
+    assert client.send("$F=a") == "error:84"
 
 
 def test_control_bytes_split_across_packets() -> None:

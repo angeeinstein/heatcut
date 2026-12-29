@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+import zlib
 from collections.abc import Generator, Iterable
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -35,7 +36,7 @@ from heatcut.simulator.motion import Phase, Run
 from heatcut.simulator.settings import SimulatorSettings
 
 GREETING = "GrblHAL 1.1f ['$' or '$HELP' for help]"
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 _MAX_LINE_LENGTH = 255
 _MAX_JOB_LINES = 500_000
@@ -80,6 +81,8 @@ def _overridden(value: int, change: int | None) -> int:
 class _Upload:
     name: str
     expected: int
+    check: int
+    """CRC-32 of all lines with their line ends."""
     lines: list[str] = field(default_factory=list)
     idle_time: float = 0.0
 
@@ -284,8 +287,7 @@ class Controller:
     def _line(self, line: str) -> None:
         try:
             if self._upload:
-                if not self._upload_line(line):
-                    return
+                self._upload_line(line)
             elif len(line) > _MAX_LINE_LENGTH or not line.isascii():
                 raise CommandError(ErrorCode.MALFORMED, "line too long or not ASCII")
             else:
@@ -345,31 +347,33 @@ class Controller:
     # --- Uploading ---
 
     def _start_upload(self, arguments: str) -> None:
-        match = re.fullmatch(r"([A-Za-z0-9_.-]{1,64}),(\d{1,7})", arguments)
+        match = re.fullmatch(r"([A-Za-z0-9_.-]{1,64}),(\d{1,7}),([0-9a-f]{8})", arguments)
         if not match or not 1 <= int(match[2]) <= _MAX_JOB_LINES:
-            raise CommandError(ErrorCode.MALFORMED, "expected $HCU=<name>,<lines>")
+            raise CommandError(ErrorCode.MALFORMED, "expected $HCU=<name>,<lines>,<crc>")
         homing_required = self.state is State.ALARM and self.alarm == AlarmCode.HOMING_REQUIRED
         if self.state is not State.IDLE and not homing_required:
             raise CommandError(ErrorCode.WRONG_STATE, "the machine is busy or in alarm")
         self._stored = None
-        self._upload = _Upload(match[1], int(match[2]))
+        self._upload = _Upload(match[1], int(match[2]), int(match[3], 16))
 
-    def _upload_line(self, line: str) -> bool:
-        """Take one line of a job. Returns True when the job is complete and good."""
+    def _upload_line(self, line: str) -> None:
+        """Take one line of a job. The last one is only accepted if the whole job is good."""
         upload = self._upload
         assert upload
         upload.lines.append(line)
         upload.idle_time = 0.0
         if len(upload.lines) < upload.expected:
-            return False
+            return
         self._upload = None
+        text = "".join(f"{line}\n" for line in upload.lines)
+        if zlib.crc32(text.encode("ascii", "replace")) != upload.check:
+            raise CommandError(ErrorCode.UPLOAD_FAILED, "the job arrived damaged")
         for number, text in enumerate(upload.lines, start=1):
             if len(text) > _MAX_LINE_LENGTH or not text.isascii():
                 raise CommandError(ErrorCode.MALFORMED, "line too long or not ASCII", number)
         gcode = "\n".join(upload.lines)
         read_program(self.config, gcode, self.position)
         self._stored = (upload.name, gcode)
-        return True
 
     # --- Jobs and jogs ---
 

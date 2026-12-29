@@ -11,6 +11,7 @@ from heatcut.app.gcode import read_lines
 from heatcut.axes import Axis
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend, MachineState
 from heatcut.backend.grblhal import GrblHalBackend
+from heatcut.backend.link import NetworkLink
 from heatcut.config import MachineConfig
 from heatcut.jobs import Block, Circle, Job, JobSpec, plan_job
 
@@ -23,7 +24,7 @@ async def controller(
     monkeypatch.setattr(module, "RECONNECT_DELAY_S", 0.02)
 
     async def connect() -> MachineBackend:
-        backend = GrblHalBackend(machine, "127.0.0.1", fake.port)
+        backend = GrblHalBackend(machine, NetworkLink("127.0.0.1", fake.port))
         await backend.connect()
         return backend
 

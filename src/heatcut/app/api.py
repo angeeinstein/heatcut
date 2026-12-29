@@ -29,6 +29,7 @@ from heatcut.app.updates import LogPart, UpdateCheck, Updater
 from heatcut.app.usb import UsbError, UsbFolder
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
+from heatcut.backend.link import UsbDevice, usb_devices
 from heatcut.config import iter_params
 from heatcut.edited import CutRequest
 from heatcut.foam import Settings, Slit, StripResult, design, evaluate
@@ -207,6 +208,11 @@ def _routes(core: Core) -> APIRouter:
             **core.settings.current.connection.model_dump(),
             "simulator_view_port": core.simulator.view_port,
         }
+
+    @router.get("/connection/usb")
+    def usb_ports() -> list[UsbDevice]:
+        """What is plugged into this computer and could be the controller."""
+        return usb_devices()
 
     @router.put("/connection", dependencies=[ADMIN])
     async def set_connection(connection: Connection) -> Response:

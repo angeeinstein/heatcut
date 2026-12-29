@@ -221,9 +221,13 @@ export interface MachineInfo { name: string; max_wire_power: number; letters: Re
 
 export interface Connection {
   target: 'simulator' | 'machine';
+  via: 'usb' | 'network';
+  device: string; // id of a UsbDevice, or '' for the only one there is
   host: string;
   port: number;
 }
+
+export interface UsbDevice { id: string; path: string; name: string }
 
 export interface Setting { speed: number; power: number; kerf: number; lag: number }
 /** Its own values are the normal setting. */

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zlib
 from dataclasses import dataclass
 
 from shapely.geometry import Polygon
@@ -83,7 +84,8 @@ def cut_program(
     run_until_idle()
     cutting.place(block, material)
     lines = gcode.rstrip("\n").split("\n")
-    command(f"$HCU=job,{len(lines)}")
+    check = zlib.crc32("".join(f"{line}\n" for line in lines).encode())
+    command(f"$HCU=job,{len(lines)},{check:08x}")
     for line in lines:
         command(line)
     controller.receive(_HEARTBEAT)

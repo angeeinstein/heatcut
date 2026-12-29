@@ -7,15 +7,26 @@ real-time bytes and unknown `$` commands). None of it has been tried on a real b
 
 ## Connection
 
-- Plain TCP, one client at a time. The simulator listens on `127.0.0.1:2323` by default.
+- Plain TCP or a USB serial port, one client at a time. The simulator listens on `127.0.0.1:2323`
+  by default. Everything below is the same on both.
 - Text lines ending in `\n` (`\r\n` is accepted). Lines are ASCII, at most 255 characters.
-- After connecting, the controller sends `GrblHAL 1.1f ['$' or '$HELP' for help]`.
+- After connecting over TCP, the controller sends `GrblHAL 1.1f ['$' or '$HELP' for help]`.
 - A second client gets `[MSG:Err: controller already in use]` and is disconnected.
 - Each command line is answered by exactly one `ok` or `error:<code>`, in order. If there is
   something to explain, a `[MSG:Err: ...]` line comes directly before the `error:` line.
 - `[MSG:...]`, `ALARM:<code>` and status reports can arrive at any time, also between a command
   and its answer.
 - Closing the connection does not stop the machine by itself; the heartbeat rule below does.
+
+**On USB** the board may have been running for hours, and it cannot always tell that the port was
+opened. So HeatCut waits up to 2.5 s for a greeting, then goes on without one. It sends a line
+with only `$` and ignores what comes back within 0.3 s: if the board still holds the beginning of a
+line from before the cable was pulled out, the `$` spoils that line. HeatCut never resets the board
+when it connects, so a paused job keeps its position. The speed is set to 115200 baud, which only
+matters for boards with a separate USB chip.
+
+The board needs its own power supply. If it lives on the USB cable alone, it goes off with the
+cable, and nothing but the wiring of the heater decides what the wire does then.
 
 ## Axes
 
@@ -57,12 +68,12 @@ resumes by itself.
 
 | Line | Meaning |
 |---|---|
-| `$I` | Information, including `[AXS:4:XYZA]` and `[HEATCUT:1]` (version of this protocol) |
+| `$I` | Information, including `[AXS:4:XYZA]` and `[HEATCUT:2]` (version of this protocol) |
 | `$H` | Home all axes. Answered when accepted, not when finished |
 | `$X` | Answered with `error:46`: alarms can only be left by reset and homing |
 | `$J=G91 G21 X.. Y.. Z.. A.. F..` | Jog. `G90` is allowed as well. Only when idle and homed |
 | `M3 S<watts>`, `M5` | Heater on and off, by hand, only when idle and homed. `M5` also while jogging |
-| `$HCU=<name>,<lines>` | **HeatCut** upload a job, see below |
+| `$HCU=<name>,<lines>,<crc>` | **HeatCut** upload a job, see below |
 | `$F=<name>` | Run the uploaded job. Only when idle and homed |
 
 G-code motion lines sent directly are refused with `error:9`; motion comes from jogs and jobs.
@@ -74,11 +85,13 @@ for the move and has no such ambiguity.
 
 ## Uploading a job (HeatCut)
 
-1. Send `$HCU=<name>,<lines>`. The name is 1 to 64 characters of `A-Z a-z 0-9 _ . -`. Wait for
-   `ok`. Only when idle or not homed.
-2. Send exactly that many lines. They are not answered one by one.
-3. The whole job is then checked: syntax, travel limits, distance between the towers, heater
-   power and hot dwells. The answer is one `ok`, or `[MSG:Err: line 12: ...]` and `error:<code>`.
+1. Send `$HCU=<name>,<lines>,<crc>`. The name is 1 to 64 characters of `A-Z a-z 0-9 _ . -`. The
+   CRC-32 (as in zip files, 8 small hex digits) covers all lines with a `\n` after each. Wait for `ok`. Only when idle or not homed.
+2. Send exactly that many lines. Each is answered with `ok`, whatever is in it. Never have more than
+   512 bytes unanswered, unless a single line is longer: boards keep about 1000 bytes and lose
+   what comes on top.
+3. With the last line the whole job is checked: CRC (`error:61`), syntax, travel limits, distance between the towers, heater
+   power and hot dwells. The answer to that line is `ok`, or `[MSG:Err: line 12: ...]` and `error:<code>`.
 
 One job is stored at a time, and a failed upload leaves none. An upload is given up after 5 s
 without data (`error:61`). An alarm during an upload does not abort it. The travel check assumes the current position as the start and is
@@ -142,6 +155,16 @@ emergency stop button is still pressed, 0x18 has no effect.
 | 50 | Emergency stop active |
 | 61 | Upload failed |
 | 84 | No job of that name |
+
+## What a grblHAL board does without the plugin
+
+HeatCut refuses to work with it and says why. It could not do so safely: standard grblHAL has no
+heartbeat, so a pulled cable would leave the wire hot. Besides the parts marked **HeatCut**,
+standard grblHAL differs in these points, found by reading its source:
+
+- `$H` is answered when homing has finished, not when it starts.
+- `$X` ends an alarm without homing, and G-code sent directly moves the machine.
+- `H` in the status report is not in every report.
 
 ## G-code in jobs
 

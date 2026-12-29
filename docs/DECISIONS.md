@@ -384,3 +384,20 @@ are folded, with their current values in the closed line. The browser remembers 
   fine-tuning without a material. "Fit the block" appears outside the fold when the block is too small.
 - Checks list only problems; what is fine is one line that opens.
 - After a finished cut of a part in several blocks, the Dashboard leads to the next block.
+
+## 2026-12-29: The controller can be connected by USB
+
+Agreed with the owner. The board we would probably buy has USB and no network. The protocol is the same on
+both, so only opening the connection differs.
+
+- A pulled cable is handled like a lost network: HeatCut notices at once, and the board pauses the
+  job with the wire off because the heartbeat is missing. After plugging in again, the machine is
+  shown as paused with its position kept, and nothing moves by itself.
+- The board is found by the name Linux gives it, not by its port number, which can change with every
+  plugging in. With only one USB device, nothing has to be chosen.
+- A job is now sent in portions of 512 bytes, each line is answered, and a checksum covers it all.
+  Before, it was sent in one go, which only works where the network holds data back. A board on USB can
+  lose characters, and a coordinate without its last digit is still a valid one. This changed the
+  protocol, so its version is 2.
+- A grblHAL board without HeatCut's plugin is refused. A mode only for moving, without the wire, was
+  not built.

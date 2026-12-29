@@ -102,6 +102,16 @@ Dashboard shows the simulated foam and can speed up simulated time. The simulato
 | `HEATCUT_USB_DIR` | not set | Set by the installer; where the USB sticks of this computer are opened |
 | `HEATCUT_COMMIT`, `HEATCUT_COMMIT_DATE`, `HEATCUT_BRANCH` | not set | Set by the installer; the installed version |
 
+## Controller board on USB
+
+Under Settings, Connection, choose *Real machine* and *USB*. HeatCut finds the board by itself if it is
+the only USB device of its kind, and connects again when the cable was pulled out. The board needs
+grblHAL with HeatCut's plugin, which is [specified](docs/PROTOCOL.md) but not written yet. Without
+it, HeatCut says so and does not move anything. No real board has been tried.
+
+The installer gives HeatCut access to the port. Without the installer, your user must be in the group
+`dialout`. A container needs the port passed through to it.
+
 ## Development
 
 Needs Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
@@ -118,6 +128,7 @@ uv run ruff check
 - `src/heatcut/backend/base.py`: interface every controller board (and the simulator) implements
 - [Control connection](docs/PROTOCOL.md): what HeatCut and the controller say to each other
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
+- `src/heatcut/backend/link.py`: the network and USB under that connection
 - `src/heatcut/slicer/`: from STEP files, wings, text and drawings to the path of the wire, also for several parts in one block
 - `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
 - `src/heatcut/edited.py`: checks programs that the user edited and writes them for the controller

@@ -1,4 +1,4 @@
-"""Backend for a grblHAL controller, or the simulator, over TCP. See docs/PROTOCOL.md."""
+"""Backend for a grblHAL controller or the simulator. See docs/PROTOCOL.md."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import asyncio
 import contextlib
 import math
 import re
-from collections.abc import Mapping
+import zlib
+from collections.abc import Iterator, Mapping, Sequence
 
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend.base import (
@@ -20,12 +21,19 @@ from heatcut.backend.base import (
     Program,
     ProgramProgress,
 )
+from heatcut.backend.link import Link
 from heatcut.config import MachineConfig
 
 GREETING = "GrblHAL"
 AXIS_ORDER = "XYZA"
+PROTOCOL = "[HEATCUT:2]"
 ANSWER_TIMEOUT_S = 5.0
 UPLOAD_TIMEOUT_S = 60.0
+GREETING_WAIT_S = 2.5
+"""How long a board on USB gets to start and greet."""
+SETTLE_S = 0.3
+UPLOAD_WINDOW = 512
+"""Most bytes of a job on the way at once. Boards keep about 1000 and lose what is more."""
 
 STATUS = b"?"
 PAUSE = b"!"
@@ -73,16 +81,30 @@ def _steps(change: int, codes: Mapping[int, bytes]) -> bytes:
     return codes[10 * sign] * tens + codes[sign] * ones
 
 
+def _portions(lines: Sequence[str]) -> Iterator[list[str]]:
+    """As many lines at a time as a board can surely keep, but at least one."""
+    part: list[str] = []
+    size = 0
+    for line in lines:
+        if part and size + len(line) + 1 > UPLOAD_WINDOW:
+            yield part
+            part, size = [], 0
+        part.append(line)
+        size += len(line) + 1
+    if part:
+        yield part
+
+
 class GrblHalBackend(MachineBackend):
-    def __init__(self, config: MachineConfig, host: str, port: int) -> None:
+    def __init__(self, config: MachineConfig, link: Link) -> None:
         self._config = config
-        self._host = host
-        self._port = port
+        self._link = link
         self._writer: asyncio.StreamWriter | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._lost: str | None = "Not connected."
         self._line_lock = asyncio.Lock()
         self._answer: asyncio.Future[None] | None = None
+        self._answers_due = 0
         self._reports: list[asyncio.Future[MachineStatus]] = []
         self._greeted: asyncio.Future[None] | None = None
         self._information: list[str] = []
@@ -96,24 +118,51 @@ class GrblHalBackend(MachineBackend):
         await self._close()
         try:
             async with asyncio.timeout(ANSWER_TIMEOUT_S):
-                reader, self._writer = await asyncio.open_connection(self._host, self._port)
-                self._lost = None
-                self._greeted = asyncio.get_running_loop().create_future()
-                self._reader_task = asyncio.create_task(self._read(reader))
-                await self._greeted
-                self._information.clear()
-                await self._command("$I")
+                reader, self._writer = await self._link.open()
+            self._lost = None
+            self._greeted = asyncio.get_running_loop().create_future()
+            self._reader_task = asyncio.create_task(self._read(reader))
+            if self._link.always_greets:
+                async with asyncio.timeout(ANSWER_TIMEOUT_S):
+                    await self._greeted
+            else:
+                await self._clear_line()
+            self._information.clear()
+            await self._command("$I")
+        except ConnectionLost:
+            await self._close()
+            raise
         except (OSError, TimeoutError) as error:
             await self._close()
-            raise ConnectionLost(f"No answer from {self._host}:{self._port}.") from error
+            raise ConnectionLost(f"No answer from {self._link.name}.") from error
         except BaseException:
             await self._close()
             raise
-        if not {f"[AXS:4:{AXIS_ORDER}]", "[HEATCUT:1]"} <= set(self._information):
+        if not {f"[AXS:4:{AXIS_ORDER}]", PROTOCOL} <= set(self._information):
+            grblhal = any(line.startswith("[AXS:") for line in self._information)
             await self._close()
+            if grblhal:
+                raise ConnectionLost(
+                    f"The grblHAL board at {self._link.name} is not set up as a hot-wire cutter. "
+                    "Its firmware needs HeatCut's plugin and four axes."
+                )
             raise ConnectionLost(
-                f"The device at {self._host}:{self._port} is not set up as a hot-wire cutter."
+                f"The device at {self._link.name} is not set up as a hot-wire cutter."
             )
+
+    async def _clear_line(self) -> None:
+        """Get in step with a board that may have been running all along.
+
+        It only greets if it notices that the port was opened, and it can still hold the beginning
+        of a line from before the cable was pulled out. The $ spoils that line, so that ending it
+        does nothing. Nobody waits for the answers yet, so they are ignored.
+        """
+        assert self._greeted
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(GREETING_WAIT_S):
+                await self._greeted
+        self._send(b"$\n")
+        await asyncio.sleep(SETTLE_S)
 
     async def disconnect(self) -> None:
         if self._lost is None:
@@ -129,10 +178,8 @@ class GrblHalBackend(MachineBackend):
                 await self._reader_task
             self._reader_task = None
         if self._writer:
-            self._writer.close()
-            with contextlib.suppress(OSError):
-                await self._writer.wait_closed()
-            self._writer = None
+            writer, self._writer = self._writer, None
+            await self._link.close(writer)
 
     def _fail(self, reason: str) -> None:
         """Mark the connection as lost and release everyone who is waiting for an answer."""
@@ -169,7 +216,8 @@ class GrblHalBackend(MachineBackend):
                 if not report.done():
                     report.set_result(status)
         elif line == "ok":
-            if self._answer and not self._answer.done():
+            self._answers_due -= 1
+            if self._answer and not self._answer.done() and self._answers_due <= 0:
                 self._answer.set_result(None)
         elif line.startswith("error:"):
             self._reject(self._error_text(line))
@@ -259,9 +307,10 @@ class GrblHalBackend(MachineBackend):
         async with self._line_lock:
             await self._exchange(f"{line}\n".encode("ascii"), ANSWER_TIMEOUT_S)
 
-    async def _exchange(self, data: bytes, timeout: float) -> None:
-        """Send and wait for the one answer. Only with the line lock held."""
+    async def _exchange(self, data: bytes, timeout: float, lines: int = 1) -> None:
+        """Send lines and wait until all are answered. Only with the line lock held."""
         self._last_message = ""
+        self._answers_due = lines
         self._answer = asyncio.get_running_loop().create_future()
         try:
             self._send(data)
@@ -314,8 +363,12 @@ class GrblHalBackend(MachineBackend):
         if any(set(line) & set("?!~") or not line.isascii() for line in lines):
             raise CommandRejected("The job contains characters the machine cannot accept.")
         async with self._line_lock:
-            await self._exchange(f"$HCU={name},{len(lines)}\n".encode("ascii"), ANSWER_TIMEOUT_S)
-            await self._exchange("".join(f"{x}\n" for x in lines).encode("ascii"), UPLOAD_TIMEOUT_S)
+            check = zlib.crc32("".join(f"{line}\n" for line in lines).encode("ascii"))
+            start = f"$HCU={name},{len(lines)},{check:08x}\n"
+            await self._exchange(start.encode("ascii"), ANSWER_TIMEOUT_S)
+            for part in _portions(lines):
+                data = "".join(f"{line}\n" for line in part).encode("ascii")
+                await self._exchange(data, UPLOAD_TIMEOUT_S, len(part))
         self._loaded = name
 
     async def start(self) -> None:

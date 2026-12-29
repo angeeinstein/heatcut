@@ -4,7 +4,7 @@ import {
   mdiThemeLightDark, mdiUpdate,
 } from '@mdi/js';
 import { ActionDialog } from './ActionDialog';
-import type { Connection, Param, QuickAction } from './api';
+import type { Connection, Param, QuickAction, UsbDevice } from './api';
 import { get, put, remove } from './api';
 import { Confirm, Icon, Seg, toNumber } from './parts';
 import { AdminPin, NeedsPin } from './Pin';
@@ -89,17 +89,51 @@ function ConnectionSettings() {
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); void save(draft); }}>
           <div className="sr">
-            <span style={{ flex: 1, minWidth: 180 }}>Address of the controller<br /><span className="mut small">Not tried with a real controller yet</span></span>
-            <label className="fd"><input required aria-label="Address" placeholder="192.168.1.50" value={draft.host} onChange={(e) => setDraft({ ...draft, host: e.target.value.trim() })} /></label>
+            <span style={{ flex: 1, minWidth: 180 }}>Connected by<br /><span className="mut small">Not tried with a real controller yet</span></span>
+            <div style={{ width: 260 }}><Seg label="Connected by" value={draft.via} onChange={(via) => setDraft({ ...draft, via })} options={[['usb', 'USB'], ['network', 'Network']]} /></div>
           </div>
-          <div className="sr">
-            <span style={{ flex: 1, minWidth: 180 }}>Port</span>
-            <label className="fd"><input className="n" required type="number" min={1} max={65535} aria-label="Port" value={Number.isNaN(draft.port) ? '' : draft.port} onChange={(e) => setDraft({ ...draft, port: e.target.valueAsNumber })} /></label>
-          </div>
+          {draft.via === 'usb' ? <UsbPort value={draft.device} onChange={(device) => setDraft({ ...draft, device })} /> : (
+            <>
+              <div className="sr">
+                <span style={{ flex: 1, minWidth: 180 }}>Address of the controller</span>
+                <label className="fd"><input required aria-label="Address" placeholder="192.168.1.50" value={draft.host} onChange={(e) => setDraft({ ...draft, host: e.target.value.trim() })} /></label>
+              </div>
+              <div className="sr">
+                <span style={{ flex: 1, minWidth: 180 }}>Port</span>
+                <label className="fd"><input className="n" required type="number" min={1} max={65535} aria-label="Port" value={Number.isNaN(draft.port) ? '' : draft.port} onChange={(e) => setDraft({ ...draft, port: e.target.valueAsNumber })} /></label>
+              </div>
+            </>
+          )}
           <div className="sr"><span className="sp" /><button className="btn pri" disabled={same}><NeedsPin />Connect</button></div>
         </form>
       )}
     </>
+  );
+}
+
+function UsbPort({ value, onChange }: { value: string; onChange: (device: string) => void }) {
+  const [devices, setDevices] = useState<UsbDevice[] | null>(null);
+  useEffect(() => {
+    // Again and again, so that a board shows up when it is plugged in.
+    const look = () => { get<UsbDevice[]>('/connection/usb').then(setDevices, () => {}); };
+    look();
+    const timer = setInterval(look, 2000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!devices) return null;
+  const about = devices.length === 0 ? 'Nothing is plugged into the computer that runs HeatCut'
+    : devices.length === 1 ? `Found: ${devices[0]!.name}` : `${devices.length} devices found`;
+  return (
+    <div className="sr">
+      <span style={{ flex: 1, minWidth: 180 }}>USB device<br /><span className="mut small">{about}</span></span>
+      <label className="fd">
+        <select aria-label="USB device" value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">The only one there is</option>
+          {devices.map((d) => <option key={d.id} value={d.id}>{d.name} ({d.path.replace('/dev/', '')})</option>)}
+          {value && !devices.some((d) => d.id === value) && <option value={value}>Not plugged in: {value.split('/').pop()}</option>}
+        </select>
+      </label>
+    </div>
   );
 }
 

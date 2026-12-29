@@ -21,6 +21,7 @@ from heatcut.app.updates import Installed, Updater
 from heatcut.app.usb import UsbSticks
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
+from heatcut.backend.link import Link, NetworkLink, UsbLink
 from heatcut.config import MachineConfig, iter_params, with_values
 from heatcut.edited import CutRequest, edited_job, with_program
 from heatcut.foam import Setting, lag_from_drag, model_of, neighbours
@@ -324,14 +325,19 @@ class Core:
         if connection.target == "simulator":
             return await self._connect_simulator()
         await self.simulator.stop()
-        if not connection.host:
+        link: Link
+        if connection.via == "usb":
+            link = UsbLink(connection.device)
+        elif connection.host:
+            link = NetworkLink(connection.host, connection.port)
+        else:
             raise ConnectionLost("No address has been entered for the machine.")
-        backend = GrblHalBackend(self.config, connection.host, connection.port)
+        backend = GrblHalBackend(self.config, link)
         await backend.connect()
         return backend
 
     async def _connect_simulator(self) -> MachineBackend:
-        backend = GrblHalBackend(self.config, self.simulator.host, self.simulator.port)
+        backend = GrblHalBackend(self.config, NetworkLink(self.simulator.host, self.simulator.port))
         if self._restart_simulator:
             self._restart_simulator = False
             await self.simulator.stop()

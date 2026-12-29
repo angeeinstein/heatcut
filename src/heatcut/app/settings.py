@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -19,9 +19,20 @@ class Connection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     target: Literal["simulator", "machine"] = "simulator"
+    via: Literal["usb", "network"] = "usb"
+    """How the real controller is connected. Not used for the simulator, like all below."""
+    device: Annotated[str, Field(max_length=500)] = ""
+    """`UsbDevice.id` of the controller. Empty: the only one there is."""
     host: Annotated[str, Field(pattern=r"^[A-Za-z0-9.:-]{0,253}$")] = ""
-    """Address of the real controller. Not used for the simulator."""
     port: Annotated[int, Field(ge=1, le=65535)] = 23
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_before_usb(cls, values: Any) -> Any:
+        """Settings saved before there was USB have an address and nothing else."""
+        if isinstance(values, dict) and "via" not in values and values.get("host"):
+            return {**values, "via": "network"}
+        return values
 
 
 class Settings(BaseModel):

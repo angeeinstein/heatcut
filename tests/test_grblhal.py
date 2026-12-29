@@ -8,19 +8,20 @@ from fake_controller import FakeController
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import CommandRejected, ConnectionLost, MachineState, Program
 from heatcut.backend.grblhal import GrblHalBackend
+from heatcut.backend.link import NetworkLink
 from heatcut.config import MachineConfig
 
 
 @pytest.fixture
 async def backend(machine: MachineConfig, fake: FakeController) -> AsyncIterator[GrblHalBackend]:
-    backend = GrblHalBackend(machine, "127.0.0.1", fake.port)
+    backend = GrblHalBackend(machine, NetworkLink("127.0.0.1", fake.port))
     await backend.connect()
     yield backend
     await backend.disconnect()
 
 
 def test_example_report_from_the_protocol(machine: MachineConfig) -> None:
-    status = GrblHalBackend(machine, "", 1)._parse_status(
+    status = GrblHalBackend(machine, NetworkLink("", 1))._parse_status(
         "<Run|MPos:500.000,110.000,100.000,510.000|FS:212.1,33|Pn:X|H:1,15"
         "|HC:33.0,27.37,1.206,0|HCJ:12,85,circle.nc>"
     )
@@ -46,7 +47,7 @@ def test_example_report_from_the_protocol(machine: MachineConfig) -> None:
 )
 def test_states(machine: MachineConfig, state: str, reheating: int, expected: MachineState) -> None:
     report = f"<{state}|MPos:0,0,0,0|FS:0,0|H:0,1|HC:0.0,,,{reheating}>"
-    status = GrblHalBackend(machine, "", 1)._parse_status(report)
+    status = GrblHalBackend(machine, NetworkLink("", 1))._parse_status(report)
     assert status.state is expected
     assert status.homed == {Axis.LEFT_X}
     assert status.heater.measured_voltage is None
@@ -63,7 +64,7 @@ async def test_upload_removes_comments_and_reports_the_reason_of_a_refusal(
     backend: GrblHalBackend, fake: FakeController
 ) -> None:
     await backend.load(Program("Wing, left!", "G21 (really?)\n\n; hi!\nM2\n"))
-    assert fake.lines[-1] == "$HCU=Wing_left,2"
+    assert fake.lines[-1].startswith("$HCU=Wing_left,2,")
     assert fake.uploaded == ["G21", "M2"]
     await backend.start()
     assert fake.lines[-1] == "$F=Wing_left"
@@ -129,4 +130,4 @@ async def test_loss_of_connection_reaches_everyone(
 async def test_other_devices_are_refused(machine: MachineConfig, fake: FakeController) -> None:
     fake.answers["$I"] = "[AXS:3:XYZ]\nok"
     with pytest.raises(ConnectionLost, match="not set up"):
-        await GrblHalBackend(machine, "127.0.0.1", fake.port).connect()
+        await GrblHalBackend(machine, NetworkLink("127.0.0.1", fake.port)).connect()

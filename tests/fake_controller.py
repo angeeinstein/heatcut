@@ -82,7 +82,9 @@ class FakeController:
                     self.uploaded.append(line.decode())
                     line = b""
                     awaited -= 1
-                    if not awaited:
+                    if awaited:
+                        self._write("ok")
+                    else:
                         await self.hold_upload.wait()
                         self._write(self.answers.get("upload", "ok"))
                 else:
@@ -119,7 +121,7 @@ class FakeController:
                 return 0
         if line == "$I":
             self._write("[AXS:4:XYZA]")
-            self._write("[HEATCUT:1]")
+            self._write("[HEATCUT:2]")
         elif line == "$H":
             self.state, self.homed = "Idle", 15
         elif line.startswith("$J"):
@@ -133,5 +135,5 @@ class FakeController:
         self._write("ok")
         if line.startswith("$HCU="):
             self.uploaded = []
-            return int(line.rsplit(",", 1)[1])
+            return int(line.split(",")[1])
         return 0

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import zlib
+
 from heatcut.axes import Axis, AxisPosition
 from heatcut.simulator.controller import Controller, State
 from heatcut.simulator.settings import SimulatorSettings
@@ -61,7 +63,8 @@ class Client:
 
     def upload(self, gcode: str, name: str = "job.nc") -> str:
         lines = gcode.rstrip("\n").split("\n")
-        assert self.send(f"$HCU={name},{len(lines)}") == "ok"
+        check = zlib.crc32("".join(f"{line}\n" for line in lines).encode())
+        assert self.send(f"$HCU={name},{len(lines)},{check:08x}") == "ok"
         answer = ""
         for line in lines:
             answer = self.send(line)
