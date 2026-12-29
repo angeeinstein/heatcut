@@ -3,11 +3,13 @@
 # whenever it ends. Started inside Cage by heatcut-touchscreen.service.
 # Usage: touchscreen <address of HeatCut> <scale>
 url="$1" scale="$2"
+host="${url#http://}"
+host="${host%%[:/]*}"
 profile="$HOME/chromium"
 
 # HeatCut may still be starting. After 5 minutes Chromium shows its own error page.
 for _ in $(seq 300); do
-  curl -fsS --noproxy '*' -o /dev/null --max-time 2 "$url" && break
+  curl -fsS --noproxy "$host" -o /dev/null --max-time 2 "$url" && break
   sleep 1
 done
 
