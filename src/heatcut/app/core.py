@@ -21,9 +21,10 @@ from heatcut.app.updates import Updater
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
 from heatcut.config import MachineConfig, iter_params, with_values
+from heatcut.edited import CutRequest, edited_job, with_program
 from heatcut.jobs import Job, JobError, max_wire_power
 from heatcut.kerf import KerfModel, load_materials
-from heatcut.slicer import SliceRequest, SliceResult, SlicerService, StepFile, StepPart, to_job
+from heatcut.slicer import SliceResult, SlicerService, StepFile, StepPart, to_job
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ class Core:
         self._slicer = SlicerService(self._files)
         self._results: OrderedDict[str, SliceResult] = OrderedDict()
         self._inspected: OrderedDict[str, StepFile] = OrderedDict()
-        self.started: tuple[SliceRequest, SliceResult] | None = None
+        self.started: tuple[CutRequest, SliceResult] | None = None
         """The cut that was started last."""
         self._restart_simulator = False
         self.settings = SettingsStore(data_folder)
@@ -86,7 +87,7 @@ class Core:
 
     def _job_ended(self, active: ActiveJob, result: Result) -> None:
         known = any(p.id == active.project for p in self.library.library.projects)
-        assert isinstance(active.job.spec, SliceRequest)
+        assert isinstance(active.job.spec, CutRequest)
         self.library.add_cut(
             CutRecord(
                 project=active.project if known else None,
@@ -125,25 +126,34 @@ class Core:
 
     # Slicing
 
-    async def slice(self, request: SliceRequest) -> SliceResult:
+    async def slice(self, request: CutRequest) -> SliceResult:
         """Slice, or give the same answer as last time for the same request."""
         key = request.model_dump_json() + self.config.model_dump_json()
         if key in self._results:
             self._results.move_to_end(key)
             return self._results[key]
-        result = await self._slicer.slice(request, self.config)
+        if request.gcode is None:
+            result = await self._slicer.slice(request, self.config)
+        else:
+            sliced = await self.slice(request.model_copy(update={"gcode": None}))
+            result = await asyncio.to_thread(with_program, self.config, sliced, request.gcode)
         self._results[key] = result
         if len(self._results) > _KEPT_RESULTS:
             self._results.popitem(last=False)
         return result
 
-    async def job(self, request: SliceRequest) -> Job:
+    async def job(self, request: CutRequest) -> Job:
         """The job for the machine. Raises `JobError` if it cannot be cut."""
-        return to_job(request, await self.slice(request))
+        return self._to_job(request, await self.slice(request))
 
-    async def start_cut(self, request: SliceRequest, project: str | None) -> None:
+    def _to_job(self, request: CutRequest, result: SliceResult) -> Job:
+        if request.gcode is None or not result.ok:
+            return to_job(request, result)  # raises if there is an error
+        return edited_job(request, result, self.config)
+
+    async def start_cut(self, request: CutRequest, project: str | None) -> None:
         result = await self.slice(request)
-        job = to_job(request, result)
+        job = self._to_job(request, result)
         before, self.started = self.started, (request, result)
         try:
             await self.controller.start_job(job, project)

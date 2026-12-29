@@ -144,3 +144,15 @@ textarea.box{width:100%;min-height:130px;resize:vertical;border:1px solid var(--
 @media(max-width:900px){.view3d,.view3d.low{height:300px}}
 .hc .fd input:focus-visible,.hc .fd select:focus-visible{outline:0}
 @media(max-width:900px){.tbl td{white-space:nowrap}}
+.tbl .open{cursor:pointer}
+.tbl .r .ib{margin-left:auto}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+fieldset.pad{padding:12px}
+fieldset:disabled{opacity:.55}
+.cm-editor{height:100%;font-size:13px}
+.cm-editor.cm-focused{outline:0!important}
+.dialog.full{width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none}
+.dialog.full[open]{display:flex;flex-direction:column}
+.dialog.full .text{flex:1;min-height:0}
+@media(max-width:600px){.dialog.full{width:100vw;height:100dvh;margin:0;border-radius:0}}
+.hc .fd select:disabled{opacity:1}

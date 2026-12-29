@@ -10,6 +10,7 @@ further out, so their path is the straight continuation of the wire beyond the f
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Annotated, Literal, Protocol
@@ -123,6 +124,10 @@ class Job:
     cuts: tuple[CutMove, ...]
     safe_z: float
     heat_time: float
+    program: str | None = None
+    """What the user made of the program, already checked. None builds it from the cuts."""
+    lines: tuple[int, ...] = ()
+    """The line of `program` for each cut, counted from 1."""
 
     @property
     def block(self) -> Block:
@@ -135,15 +140,18 @@ class Job:
 
     def time_cut(self, line: int, position: AxisPosition) -> float:
         """Seconds of cutting done, when the program is at `line` and the wire at `position`."""
-        done = line - FIRST_CUT_LINE
+        done = bisect_left(self.lines, line) if self.program else line - FIRST_CUT_LINE
         if done < 0:
             return 0.0
         if done >= len(self.cuts):
             return sum(cut.duration for cut in self.cuts)
         cut = self.cuts[done]
+        if self.program and self.lines[done] != line:
+            return sum(c.duration for c in self.cuts[:done])
         before = self.cuts[done - 1].target if done else self.start
         axis = max(Axis, key=lambda a: abs(cut.target[a] - before[a]))
-        part = (position[axis] - before[axis]) / (cut.target[axis] - before[axis])
+        way = cut.target[axis] - before[axis]
+        part = (position[axis] - before[axis]) / way if way else 0.0  # it may also just wait
         return sum(c.duration for c in self.cuts[:done]) + cut.duration * min(1.0, max(0.0, part))
 
 
@@ -333,7 +341,7 @@ def blocked_approach(job: Job, position: AxisPosition) -> str | None:
     return "The wire is in the area of the block. Move it above or beside the block first."
 
 
-def _words(config: MachineConfig, position: AxisPosition, axes: Sequence[Axis]) -> str:
+def words(config: MachineConfig, position: AxisPosition, axes: Sequence[Axis]) -> str:
     return " ".join(f"{config.gcode_letters[a]}{position[a]:.4f}" for a in axes)
 
 
@@ -343,15 +351,17 @@ def build_program(job: Job, config: MachineConfig) -> Program:
     Cuts use inverse-time feed (G93: F is one divided by the minutes the move takes), because
     the meaning of a plain feed with four moving axes differs between controllers.
     """
+    if job.program:
+        return Program(name=job.spec.name, gcode=job.program)
     horizontal = [a for a in Axis if a.is_horizontal]
     vertical = [a for a in Axis if not a.is_horizontal]
     lift = AxisPosition(job.start.left_x, job.safe_z, job.start.right_x, job.safe_z)
     lines = [
         "G21 G90 G94",
         "M5",
-        f"G0 {_words(config, lift, vertical)}",
-        f"G0 {_words(config, lift, horizontal)}",
-        f"G0 {_words(config, job.start, vertical)}",
+        f"G0 {words(config, lift, vertical)}",
+        f"G0 {words(config, lift, horizontal)}",
+        f"G0 {words(config, job.start, vertical)}",
         f"M3 S{job.spec.power:.1f}",
         f"G4 P{job.heat_time:g}",
         "G93",
@@ -359,11 +369,11 @@ def build_program(job: Job, config: MachineConfig) -> Program:
     assert len(lines) == FIRST_CUT_LINE - 1
     power = f"{job.spec.power:.1f}"
     for cut in job.cuts:
-        line = f"G1 {_words(config, cut.target, list(Axis))} F{60 / cut.duration:.5f}"
+        line = f"G1 {words(config, cut.target, list(Axis))} F{60 / cut.duration:.5f}"
         wanted = f"{job.spec.power if cut.power is None else cut.power:.1f}"
         if wanted != power:
             line += f" S{wanted}"
             power = wanted
         lines.append(line)
-    lines += ["G94", "M5", f"G0 {_words(config, lift, vertical)}", "M2"]
+    lines += ["G94", "M5", f"G0 {words(config, lift, vertical)}", "M2"]
     return Program(name=job.spec.name, gcode="\n".join(lines) + "\n")

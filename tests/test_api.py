@@ -250,3 +250,25 @@ def test_airfoil_file_and_kerf_estimate(client: TestClient) -> None:
     assert 0.3 < kerf["kerf"] < 2
     too_cold = client.post("/api/kerf", json={"speed": 20, "power": 20})
     assert too_cold.status_code == 422 and "not enough" in too_cold.json()["detail"]
+
+
+def test_edited_gcode_is_checked_kept_and_cut(core: Core, client: TestClient) -> None:
+    wait(client, connected=True)
+    gcode = client.post("/api/job/program", json=JOB).json()["gcode"]
+    edited = {**JOB, "gcode": gcode.replace("G93\n", "G93 (mine)\n")}
+    assert "(mine)" in client.post("/api/job/program", json=edited).json()["gcode"]
+    preview = client.post("/api/job/preview", json=edited).json()
+    assert {c["id"]: c["level"] for c in preview["checks"]}["gcode"] == "ok"
+    assert len(preview["times"]) == len(preview["holders"]) > 100
+
+    bad = {**JOB, "gcode": gcode.replace("M3 S33.0", "M3 S900")}
+    preview = client.post("/api/job/preview", json=bad).json()
+    assert preview["checks"][0]["text"].startswith("Line 6: The power S")
+    assert client.post("/api/job/start", json=bad).status_code == 422
+
+    client.put("/api/projects", json={"id": "p1", "spec": edited})
+    saved = next(p for p in client.get("/api/library").json()["projects"] if p["id"] == "p1")
+    assert saved["spec"]["gcode"] == edited["gcode"]
+    assert client.post("/api/job/start?project=p1", json=saved["spec"]).status_code == 204
+    wait(client, job_active=True)
+    assert core.controller.job and core.controller.job.program

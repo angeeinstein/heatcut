@@ -12,7 +12,8 @@ from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
-from heatcut.slicer import SliceRequest, StepPart
+from heatcut.edited import CutRequest
+from heatcut.slicer import StepPart
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def _upgrade(spec: Any) -> Any:
     return {**spec, "shape": shape, "cutting": cutting}
 
 
-Spec = Annotated[SliceRequest, BeforeValidator(_upgrade)]
+Spec = Annotated[CutRequest, BeforeValidator(_upgrade)]
 
 
 class _Model(BaseModel):

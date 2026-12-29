@@ -93,6 +93,7 @@ export interface JobSpec {
   cutting: Cutting;
   entry?: Point | null; // where the wire first meets the part, from the middle of its left end
   hole_entries?: HoleEntry[]; // the others are chosen automatically
+  gcode?: string | null; // the program as the user changed it
 }
 
 export interface Ring { left: Point[]; right: Point[]; hole: boolean }

@@ -4,12 +4,12 @@ from pathlib import Path
 from heatcut.app.gcode import read_lines
 from heatcut.app.library import CutRecord, LibraryStore, Material, Project
 from heatcut.config import MachineConfig
+from heatcut.edited import CutRequest
 from heatcut.jobs import Block, Circle
-from heatcut.slicer import SliceRequest
 from heatcut.slicer.engine import slice_part
 from heatcut.slicer.models import Cutting, WingPanel
 
-SPEC = SliceRequest(
+SPEC = CutRequest(
     name="Disc",
     shape=Circle(diameter=50),
     block=Block(x=300, length=200, height=80, width=600),

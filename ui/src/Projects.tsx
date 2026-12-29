@@ -63,18 +63,15 @@ export function Projects() {
             {projects.map((p) => {
               const last = library!.cuts.filter((cut) => cut.project === p.id).at(-1);
               return (
-                <tr key={p.id}>
+                <tr key={p.id} className="open" onClick={() => go(`prepare/${p.id}`)}>
                   <td style={{ width: 88 }}><Thumbnail points={p.sketch} /></td>
-                  <td>{p.spec.name}</td>
-                  <td className="mut">{describe(p.spec.shape, p.source)}</td>
+                  <td><a href={`#/prepare/${p.id}`}>{p.spec.name}</a></td>
+                  <td className="mut">{describe(p.spec.shape, p.source)}{p.spec.gcode ? ', edited G-code' : ''}</td>
                   <td>{library!.materials.find((m) => m.id === p.material)?.name ?? '–'}</td>
                   <td className="mut n">{day(p.changed)}</td>
                   <td className="mut n">{last ? day(last.started) : 'Never'}</td>
                   <td className="r">
-                    <span className="row" style={{ justifyContent: 'flex-end' }}>
-                      <button className="btn" onClick={() => go(`prepare/${p.id}`)}>Open</button>
-                      <button className="ib" aria-label={`Delete ${p.spec.name}`} onClick={() => setDeleting(p)}><Icon path={mdiDelete} /></button>
-                    </span>
+                      <button className="ib" aria-label={`Delete ${p.spec.name}`} onClick={(e) => { e.stopPropagation(); setDeleting(p); }}><Icon path={mdiDelete} /></button>
                   </td>
                 </tr>
               );

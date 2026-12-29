@@ -120,7 +120,7 @@ export function EntryView({ spec, job, picked, onPick, onChange }: EntryProps) {
   return (
     <>
       <svg
-        ref={svg} className="view3d tall end" viewBox={view.join(' ')} role="img" aria-label="Left end of the block with the way of the wire"
+        ref={svg} className="view3d tall end" style={spec.gcode ? { pointerEvents: 'none' } : undefined} viewBox={view.join(' ')} role="img" aria-label="Left end of the block with the way of the wire"
         onPointerDown={(e) => down(e, now)}
         onPointerMove={(e) => { if (dragged) setDragged({ way: dragged.way, at: snap(e, dragged.way) }); }}
         onPointerUp={() => {
@@ -147,7 +147,7 @@ export function EntryView({ spec, job, picked, onPick, onChange }: EntryProps) {
         })}
       </svg>
       <p className="pad bt mut small">
-        Seen from the left. {now === 'part'
+        Seen from the left. {spec.gcode ? 'The way of the wire comes from the edited G-code.' : now === 'part'
           ? 'Click on the outline where the wire should come into the part.'
           : `Click on an outline where the cut to hole ${holes.indexOf(now) + 1} should start.`}
       </p>

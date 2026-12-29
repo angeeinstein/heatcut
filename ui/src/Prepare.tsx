@@ -1,18 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
-  mdiAlertOutline, mdiAirplane, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiShapeOutline,
+  mdiAlertOutline, mdiAirplane, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
   mdiShieldCheckOutline, mdiVectorPolyline,
 } from '@mdi/js';
 import type { Job, JobSpec, Material, Position, Project } from './api';
 import { AXES, post, put } from './api';
 import { CutDialog, reasonNotReady } from './CutDialog';
 import { MachineView } from './MachineView';
-import { Icon, NumberField, Seg, clock, duration, sketch } from './parts';
+import { Confirm, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
 import { DEFAULT_SHAPES, NewButtons, cuttingOf } from './Projects';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
 import { EntryPanel, EntryView, type EntryProps, type Way } from './WireEntry';
+
+// The text editor is large and rarely needed, so it is loaded when it is opened.
+const CodeText = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeText })));
+const CodeEditor = lazy(() => import('./CodeEditor').then((m) => ({ default: m.CodeEditor })));
+
+const programOf = async (spec: JobSpec) => (await post<{ gcode: string }>('/job/program', spec)).gcode;
 
 const LAST = 'heatcut.project';
 
@@ -41,6 +47,8 @@ function Editor({ project }: { project: Project }) {
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>('shape');
   const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState<'edit' | 'discard' | null>(null);
+  const [editing, setEditing] = useState<string | null>(null); // the text the editor starts with
   const materials = useStore((s) => s.library!.materials);
   const revision = useStore((s) => s.info); // limits may have changed
   const material = materials.find((m) => m.id === materialId);
@@ -77,10 +85,20 @@ function Editor({ project }: { project: Project }) {
   const changeBlock = (changes: Partial<JobSpec['block']>) => setSpec((s) => ({ ...s, block: { ...s.block, ...changes } }));
   const changeCutting = (changes: Partial<JobSpec['cutting']>) => setSpec((s) => ({ ...s, cutting: { ...s.cutting, ...changes } }));
   const { block, shape, cutting } = spec;
+  const edited = !!spec.gcode;
+  const edit = () => run(async () => setEditing(await programOf(spec)));
 
   return (
+    <>
+    {edited && (
+      <div className="banner">
+        <span>The G-code of this project was edited by hand, so the shape and the settings are locked.</span>
+        <button className="btn" onClick={edit}>Edit G-code</button>
+        <button className="btn" onClick={() => setQuestion('discard')}>Discard my edits</button>
+      </div>
+    )}
     <div className="prep">
-      <div className="stack">
+      <fieldset className="stack" disabled={edited}>
         <section className="panel" aria-label="Shape">
           <header className="ph" style={{ paddingRight: 12 }}>
             <Icon path={shape.kind === 'wing_panel' ? mdiAirplane : shape.kind === 'step' ? mdiCubeOutline : mdiShapeOutline} />
@@ -111,12 +129,12 @@ function Editor({ project }: { project: Project }) {
           </div>
         </section>
         <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />
-      </div>
-      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} />
+      </fieldset>
+      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} />
       <div className="stack">
         <section className="panel" aria-label="Cutting">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Cutting</h2></header>
-          <div className="pad stack">
+          <fieldset className="pad stack" disabled={edited}>
             <label className="fd">
               <span>Material</span>
               <select
@@ -140,12 +158,28 @@ function Editor({ project }: { project: Project }) {
               />
             </div>
             {material && <Differs material={material} spec={spec} onUse={() => changeCutting(cuttingOf(material))} />}
-          </div>
+          </fieldset>
         </section>
         <Checks spec={spec} job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
       </div>
       {asking && <CutDialog spec={spec} project={project.id} onClose={() => setAsking(false)} />}
+      {question === 'edit' && (
+        <Confirm
+          title="Edit the G-code?" action="Edit" onYes={edit} onClose={() => setQuestion(null)}
+          text="The shape and the settings of this project stay locked while it has edited G-code. HeatCut keeps the wire within the travel, stretch and power limits, but cannot tell whether the part still comes out right."
+        />
+      )}
+      {question === 'discard' && (
+        <Confirm
+          title="Discard your edits?" action="Discard" onYes={() => change({ gcode: null })} onClose={() => setQuestion(null)}
+          text="The G-code is made from the shape again. Your edits cannot be brought back."
+        />
+      )}
+      {editing !== null && (
+        <Suspense><CodeEditor spec={spec} text={editing} onSave={(gcode) => change({ gcode })} onClose={() => setEditing(null)} /></Suspense>
+      )}
     </div>
+    </>
   );
 }
 
@@ -179,9 +213,11 @@ function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; b
     ? [[mdiAlertOutline, 'er', error]]
     : [
         ...(job?.checks ?? []).map(({ level, text }): [string, string, string] => [...icons[level], text]),
-        [mdiCheckCircleOutline, 'ok', `Wire stretch up to ${most.toFixed(1)} of ${params?.['wire.max_extension']?.value ?? '–'} mm`],
-        [mdiInformationOutline, 'mut', `Cutting time about ${job ? duration(job.cutting_time) : '–'}`],
-        spec.cutting.kerf > 0
+        ...(job?.holders.length ? [
+          [mdiCheckCircleOutline, 'ok', `Wire stretch up to ${most.toFixed(1)} of ${params?.['wire.max_extension']?.value ?? '–'} mm`],
+          [mdiInformationOutline, 'mut', `Cutting time about ${job ? duration(job.cutting_time) : '–'}`],
+        ] as [string, string, string][] : []),
+        spec.gcode ? [mdiAlertOutline, 'heat', 'The G-code was edited by hand. HeatCut cannot tell whether the part comes out right'] : spec.cutting.kerf > 0
           ? [mdiInformationOutline, 'mut', job?.expected_deviation != null ? `The part should be within ${Math.max(0.1, job.expected_deviation).toFixed(1)} mm of its shape, if the melted gap is right` : 'The melted gap is made up for']
           : [mdiAlertOutline, 'heat', 'The part gets smaller by the melted gap. Enter its width to make up for it'],
         machine ? [mdiAlertOutline, 'heat', machine] : [mdiCheckCircleOutline, 'ok', 'The machine is ready'],
@@ -216,7 +252,7 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void } & Omit<EntryProps, 'spec' | 'job'>) {
+function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; onEdit: () => void } & Omit<EntryProps, 'spec' | 'job'>) {
   const { job, view } = props;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -260,7 +296,7 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
           <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']]} />
         </div>
       </header>
-      {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} />
+      {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
         : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked} onPick={props.onPick} onChange={props.onChange} /> : (
         <MachineView
           className="tall" focus solid={view === 'shape'} job={job} hot instant
@@ -288,10 +324,10 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
   );
 }
 
-function Code({ spec, ready }: { spec: JobSpec; ready: boolean }) {
+function Code({ spec, ready, onEdit }: { spec: JobSpec; ready: boolean; onEdit: () => void }) {
   const [code, setCode] = useState('');
   useEffect(() => {
-    if (ready) void run(async () => setCode((await post<{ gcode: string }>('/job/program', spec)).gcode));
+    if (ready || spec.gcode) void run(async () => setCode(await programOf(spec)));
   }, [spec, ready]);
   const download = () => {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/plain' }));
@@ -301,10 +337,11 @@ function Code({ spec, ready }: { spec: JobSpec; ready: boolean }) {
   };
   return (
     <>
-      <pre className="code" style={{ height: 'calc(100dvh - 250px)', minHeight: 320 }}>{code}</pre>
+      <div style={{ height: 'calc(100dvh - 250px)', minHeight: 320 }}><Suspense><CodeText text={code} /></Suspense></div>
       <div className="row pad bt">
-        <span className="mut">Made from the shape. You never need to edit it.</span><span className="sp" />
+        <span className="mut">{spec.gcode ? 'Edited by hand.' : 'Made from the shape.'}</span><span className="sp" />
         <button className="btn" disabled={!code} onClick={download}>Download</button>
+        <button className="btn" disabled={!code || (!ready && !spec.gcode)} onClick={onEdit}><Icon path={mdiPencil} />Edit</button>
       </div>
     </>
   );

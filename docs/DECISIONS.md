@@ -191,3 +191,14 @@ Owner's wish. The places are points on the left end, measured from the middle of
 stay valid when the block or the placement changes. Without a choice the slicer takes the front
 and the shortest way to each hole. A choice that would cut into something else is an error and is
 never replaced silently.
+
+## 2026-12-29: Edited G-code is read and written again
+
+Owner's wish: the program of a cut can be edited. HeatCut reads the edited text itself
+(`src/heatcut/edited.py`), checks it, and sends the controller a program it writes from what it
+understood. So the travel, the wire's stretch, the heater, a cold wire near the foam and a hot
+wire standing still are checked as for every other cut, and the preview and the progress work the
+same way. Whether the part comes out right is not checked. The text belongs to the project, whose
+shape and settings are locked until the edits are discarded, because the two would no longer
+match. The first two moves must lift the wire and go to the start, since nobody knows where the
+wire is when a cut begins.

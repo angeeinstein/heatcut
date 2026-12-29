@@ -102,6 +102,7 @@ uv run ruff check
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
 - `src/heatcut/slicer/`: from STEP files, wings and simple shapes to the path of the wire
 - `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
+- `src/heatcut/edited.py`: checks programs that the user edited and writes them for the controller
 - `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
 - `install.sh`, `heatcut`, `ansible/`: installer and updates; check changes with `shellcheck install.sh heatcut`

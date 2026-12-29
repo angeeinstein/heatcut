@@ -26,9 +26,10 @@ from heatcut.app.settings import Connection
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
 from heatcut.config import iter_params
+from heatcut.edited import CutRequest
 from heatcut.jobs import JobError, blocked_approach, build_program, max_wire_power
 from heatcut.limits import wire_extension
-from heatcut.slicer import SliceRequest, SliceResult, parse_airfoil
+from heatcut.slicer import SliceResult, parse_airfoil
 from heatcut.slicer.models import AirfoilPoints
 
 SEND_TIMEOUT_S = 2.0
@@ -140,7 +141,7 @@ def state_message(core: Core) -> dict[str, Any]:
     }
 
 
-def _slice_message(request: SliceRequest, result: SliceResult) -> dict[str, Any]:
+def _slice_message(request: CutRequest, result: SliceResult) -> dict[str, Any]:
     return {
         **result.model_dump(),
         "spec": request.model_copy(update={"block": result.block}).model_dump(),
@@ -263,23 +264,25 @@ def _routes(core: Core) -> APIRouter:
         return _slice_message(*core.started) if core.started else None
 
     @router.post("/job/preview")
-    async def preview(spec: SliceRequest) -> dict[str, Any]:
+    async def preview(spec: CutRequest) -> dict[str, Any]:
         """Also answers if the job cannot be cut: the checks say why."""
         return _slice_message(spec, await core.slice(spec))
 
     @router.post("/job/program")
-    async def program(spec: SliceRequest) -> dict[str, str]:
+    async def program(spec: CutRequest) -> dict[str, str]:
+        if spec.gcode is not None:
+            return {"gcode": spec.gcode}
         return {"gcode": build_program(await core.job(spec), controller.config).gcode}
 
     @router.post("/job/ready")
-    async def ready(spec: SliceRequest) -> dict[str, str | None]:
+    async def ready(spec: CutRequest) -> dict[str, str | None]:
         """What stops this job from being started now, apart from the machine's state."""
         job = await core.job(spec)
         status = controller.status
         return {"blocked": blocked_approach(job, status.position) if status else None}
 
     @router.post("/job/start")
-    async def start(spec: SliceRequest, project: Id | None = None) -> Response:
+    async def start(spec: CutRequest, project: Id | None = None) -> Response:
         return await done(core.start_cut(spec, project))
 
     # Files
