@@ -8,6 +8,7 @@ import { post } from './api';
 import { Dashboard } from './Dashboard';
 import { History } from './History';
 import { Materials } from './Materials';
+import { LockButton, PinRequest } from './Pin';
 import { Icon } from './parts';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
@@ -51,6 +52,7 @@ export function App() {
         <span className="sp" />
         <span className="hs"><OpenButton className="btn txt" /></span>
         {power > 0 && <span className="row heat n" role="status"><Icon path={mdiFlash} />{power.toFixed(0)} W</span>}
+        <LockButton />
         <button className="btn stopb" onClick={() => run(() => post('/emergency-stop'))}>
           <Icon path={mdiAlertOctagonOutline} />STOP
         </button>
@@ -66,6 +68,7 @@ export function App() {
         <Banner />
         {PAGES[current]![2](argument)}
       </main>
+      <PinRequest />
       {toast && (
         <div className="toast" role="alert" key={toast.id}>
           <span>{toast.text}</span>

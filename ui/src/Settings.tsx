@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
-  mdiArrowAll, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiPlus,
+  mdiArrowAll, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiLockOutline, mdiPlus,
   mdiThemeLightDark, mdiUpdate,
 } from '@mdi/js';
 import { ActionDialog } from './ActionDialog';
 import type { Connection, Param, QuickAction } from './api';
 import { get, put, remove } from './api';
 import { Confirm, Icon, Seg, toNumber } from './parts';
+import { AdminPin, NeedsPin } from './Pin';
 import { Software } from './Software';
 import { go, run, setTheme, showError, useStore } from './store';
 
@@ -22,6 +23,7 @@ const SECTIONS: Record<string, [string, string, string, () => React.ReactNode]> 
   wire: ['Wire and heater', mdiFlash, 'The wire and the supply that heats it.', () => <Values filter={(path) => /^(wire|heater)\./.test(path)} />],
   actions: ['Quick actions', mdiGestureTapButton, 'The buttons on the Dashboard.', () => <Actions />],
   software: ['Software update', mdiUpdate, 'New versions of HeatCut.', () => <Software />],
+  pin: ['Admin PIN', mdiLockOutline, 'Everybody can look at the settings. Changing them needs this PIN, and so do materials, quick actions and updates.', () => <AdminPin />],
   display: ['Display', mdiThemeLightDark, 'Only for this browser.', () => <Display />],
 };
 
@@ -61,7 +63,7 @@ function ConnectionSettings() {
     }, showError);
   }, []);
   if (!draft || !saved) return null;
-  const save = async (changed: Connection) => { if (await run(() => put('/connection', changed))) setSaved(changed); };
+  const save = async (changed: Connection) => { if (await run(() => put('/connection', changed))) setSaved(changed); else setDraft((d) => d && { ...d, target: saved.target }); };
   const choose = (target: Connection['target']) => {
     const changed = { ...draft, target };
     setDraft(changed);
@@ -89,7 +91,7 @@ function ConnectionSettings() {
             <span style={{ flex: 1, minWidth: 180 }}>Port</span>
             <label className="fd"><input className="n" required type="number" min={1} max={65535} aria-label="Port" value={Number.isNaN(draft.port) ? '' : draft.port} onChange={(e) => setDraft({ ...draft, port: e.target.valueAsNumber })} /></label>
           </div>
-          <div className="sr"><span className="sp" /><button className="btn pri" disabled={same}>Connect</button></div>
+          <div className="sr"><span className="sp" /><button className="btn pri" disabled={same}><NeedsPin />Connect</button></div>
         </form>
       )}
     </>
@@ -143,8 +145,8 @@ function Values({ filter }: { filter: (path: string) => boolean }) {
       ))}
       <div className="sr">
         <span className="mut small" style={{ flex: 1, minWidth: 180 }}>Saving connects again, so the machine must be homed afterwards. The simulator takes the values over. A real controller keeps its own motor settings.</span>
-        <button className="btn txt" onClick={() => setResetting(true)}>Back to defaults</button>
-        <button className="btn pri" disabled={!changed.length || wrong} onClick={save}>Save</button>
+        <button className="btn txt" onClick={() => setResetting(true)}><NeedsPin />Back to defaults</button>
+        <button className="btn pri" disabled={!changed.length || wrong} onClick={save}><NeedsPin />Save</button>
       </div>
       {resetting && (
         <Confirm

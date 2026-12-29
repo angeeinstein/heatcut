@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { NoPin } from './admin';
 import type { Axis, Job, Jog, Library, MachineInfo, StateMessage, UpdateStatus } from './api';
 import { get as fetchJson, post } from './api';
 
@@ -64,6 +65,7 @@ export function setTheme(theme: Theme): void {
 let nextId = 0;
 
 export function showError(error: unknown): void {
+  if (error instanceof NoPin) return; // closed by the user
   const id = ++nextId;
   set({ toast: { id, text: error instanceof Error ? error.message : String(error) } });
   setTimeout(() => set((s) => (s.toast?.id === id ? { toast: null } : s)), 8000);

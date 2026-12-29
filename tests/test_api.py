@@ -57,7 +57,13 @@ def core(
 @pytest.fixture
 def client(core: Core) -> Iterator[TestClient]:
     with TestClient(create_app(core)) as client:
+        unlock(client)
         yield client
+
+
+def unlock(client: TestClient, pin: str = "1234") -> int:
+    reply: httpx.Response = client.post("/api/admin/unlock", json={"pin": pin})
+    return reply.status_code
 
 
 def wait(client: TestClient, **wanted: Any) -> None:
@@ -71,6 +77,7 @@ def wait(client: TestClient, **wanted: Any) -> None:
 
 def test_starts_the_simulator_runs_a_job_and_stops_the_simulator(core: Core) -> None:
     with TestClient(create_app(core)) as client:
+        unlock(client)
         wait(client, connected=True, job_active=False)
         assert core.simulator.running
         preview = client.post("/api/job/preview", json=JOB).json()

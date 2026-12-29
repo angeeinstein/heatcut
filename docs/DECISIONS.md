@@ -218,3 +218,13 @@ comes back in line with the next edge, so it passes the corner straight and at f
 simulator's uncalibrated physics the error at the corners of a box falls from 0.07 to 0.01 mm. It
 needs a larger block and a little more time. New projects use 5 mm, existing ones stay as they
 were. Inner corners are not changed, because a bow there would cut into the part.
+
+## 2026-12-29: An admin PIN protects the settings
+
+Owner's wish, modelled on their wind tunnel controller: everybody may see everything and cut, but
+changing configuration and calibration values needs a PIN of 4 digits, so that nobody does it by
+accident. It covers the machine values, the connection, materials, quick actions, updates and the
+PIN itself. Projects, cuts, notes and "wire changed" stay open. The PIN is no security: it is
+stored as it is, attempts are not limited, and there is no login. It is asked for on the server, so
+a new setting needs one word in its route (`src/heatcut/app/admin.py`), and the interface asks for
+the PIN by itself. An unlocked browser locks again 10 minutes after its last change.

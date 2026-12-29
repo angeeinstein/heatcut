@@ -18,6 +18,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from heatcut.app import admin
+from heatcut.app.admin import ADMIN, Admin, AdminRequired, WrongPin
 from heatcut.app.controller import OVERRIDE_RANGE, POLL_INTERVAL_S
 from heatcut.app.core import Core, MachineValueError
 from heatcut.app.gcode import GcodeError, Reader, read_lines
@@ -183,11 +185,11 @@ def _routes(core: Core) -> APIRouter:
             "simulator_view_port": core.simulator.view_port,
         }
 
-    @router.put("/connection")
+    @router.put("/connection", dependencies=[ADMIN])
     async def set_connection(connection: Connection) -> Response:
         return await done(core.set_connection(connection))
 
-    @router.post("/update")
+    @router.post("/update", dependencies=[ADMIN])
     async def update() -> Response:
         return await done(core.request_update())
 
@@ -215,11 +217,11 @@ def _routes(core: Core) -> APIRouter:
             "params": {path: param.model_dump() for path, param in iter_params(config)},
         }
 
-    @router.put("/machine")
+    @router.put("/machine", dependencies=[ADMIN])
     async def set_machine(values: dict[str, float]) -> Response:
         return await done(core.set_machine_values(values))
 
-    @router.delete("/machine")
+    @router.delete("/machine", dependencies=[ADMIN])
     async def reset_machine() -> Response:
         return await done(core.set_machine_values(None))
 
@@ -243,12 +245,12 @@ def _routes(core: Core) -> APIRouter:
         core.delete_project(id)
         return Response(status_code=204)
 
-    @router.put("/materials")
+    @router.put("/materials", dependencies=[ADMIN])
     async def put_material(material: Material) -> Response:
         core.library.put_material(material)
         return Response(status_code=204)
 
-    @router.delete("/materials/{id}")
+    @router.delete("/materials/{id}", dependencies=[ADMIN])
     async def delete_material(id: Id) -> Response:
         core.library.delete_material(id)
         return Response(status_code=204)
@@ -258,13 +260,13 @@ def _routes(core: Core) -> APIRouter:
         """Estimate the width of the melted gap."""
         return {"kerf": core.estimate_kerf(request.material, request.speed, request.power)}
 
-    @router.put("/actions")
+    @router.put("/actions", dependencies=[ADMIN])
     async def put_action(action: QuickAction) -> Response:
         read_lines(controller.config, action.lines)
         core.library.put_action(action)
         return Response(status_code=204)
 
-    @router.delete("/actions/{id}")
+    @router.delete("/actions/{id}", dependencies=[ADMIN])
     async def delete_action(id: Id) -> Response:
         core.library.delete_action(id)
         return Response(status_code=204)
@@ -447,6 +449,7 @@ def create_app(core: Core, frontend: Path | None = None) -> FastAPI:
                 await task
 
     app = FastAPI(title="HeatCut", lifespan=lifespan)
+    app.state.admin = Admin(core.settings)
 
     @app.middleware("http")
     async def check_origin(request: Request, call_next: Any) -> Response:
@@ -456,7 +459,20 @@ def create_app(core: Core, frontend: Path | None = None) -> FastAPI:
         ):
             return JSONResponse({"detail": "Request from another website."}, status_code=403)
         response: Response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            admin.add_remaining(request, response)
         return response
+
+    @app.exception_handler(AdminRequired)
+    async def admin_required(request: Request, error: AdminRequired) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "This change needs the admin PIN.", "code": "admin_required"},
+            status_code=403,
+        )
+
+    @app.exception_handler(WrongPin)
+    async def wrong_pin(request: Request, error: WrongPin) -> JSONResponse:
+        return JSONResponse({"detail": "Wrong PIN. Try again."}, status_code=403)
 
     @app.exception_handler(GcodeError)
     @app.exception_handler(MachineValueError)
@@ -477,6 +493,7 @@ def create_app(core: Core, frontend: Path | None = None) -> FastAPI:
         )
 
     app.include_router(_routes(core))
+    app.include_router(admin.router)
     if frontend:
         app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
     return app

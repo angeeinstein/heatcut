@@ -1,3 +1,5 @@
+import { askForPin, setRemaining } from './admin';
+
 export const AXES = ['left_x', 'left_z', 'right_x', 'right_z'] as const;
 export type Axis = (typeof AXES)[number];
 export type Position = Record<Axis, number>;
@@ -187,8 +189,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   } catch {
     throw new Error('HeatCut itself does not answer.');
   }
+  setRemaining(Number(response.headers.get('X-Admin-Seconds') ?? 0));
   if (!response.ok) {
-    const detail: unknown = (await response.json().catch(() => null))?.detail;
+    const { detail, code } = ((await response.json().catch(() => null)) ?? {}) as { detail?: unknown; code?: string };
+    if (code === 'admin_required') {
+      await askForPin();
+      return request(method, path, body);
+    }
     throw new Error(typeof detail === 'string' ? detail : 'Please check the values you entered.');
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
