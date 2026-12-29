@@ -13,6 +13,7 @@ from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
 from heatcut.edited import CutRequest
+from heatcut.foam import Setting
 from heatcut.slicer import StepPart
 
 log = logging.getLogger(__name__)
@@ -50,15 +51,19 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True, allow_inf_nan=False)
 
 
-class Material(_Model):
+class Material(Setting):
+    """Its own values are the normal setting."""
+
     id: Id
     name: Name
-    speed: Annotated[float, Field(gt=0, le=100)]
-    """Cutting speed in mm/s."""
-    power: Annotated[float, Field(gt=0, le=10000)]
-    """Wire power in W."""
-    kerf: Annotated[float, Field(ge=0, le=20)] = 0
-    """Full width of the melted gap in mm at this speed and power. 0 if it is not known."""
+    careful: Setting | None = None
+    """For precise parts. HeatCut fills in an estimate for both if there is none."""
+    fast: Setting | None = None
+    """For parts that need not be accurate."""
+    photo: Annotated[
+        str, Field(max_length=100_000, pattern=r"^(data:image/jpeg;base64,[A-Za-z0-9+/=]+)?$")
+    ] = ""
+    """Small picture, to tell foams apart by their colour."""
     note: Annotated[str, Field(max_length=500)] = ""
 
 
@@ -107,7 +112,8 @@ class Library(_Model):
             speed=2.5,
             power=33,
             kerf=0.7,
-            note="Speed and power of the reference cut on the old machine; the gap is an estimate",
+            lag=0.2,
+            note="Speed and power of the reference cut on the old machine; the rest is estimated",
         ),
     )
     actions: tuple[QuickAction, ...] = (

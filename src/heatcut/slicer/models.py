@@ -88,8 +88,30 @@ class Outline(_Model):
     """Closed outlines in mm. Rings inside others are holes."""
 
 
+class TestStrip(_Model):
+    __test__ = False  # not a pytest class
+
+    speed: Annotated[float, Field(gt=0, le=100)]
+    power: Annotated[float, Field(gt=0, le=10000)]
+
+
+class FoamTest(_Model):
+    """Not a part, but the test cut for a new foam. `heatcut.foam` chooses the strips."""
+
+    kind: Literal["foam_test"] = "foam_test"
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    """Of the foam."""
+    like: Annotated[str, Field(max_length=40)] = "xps"
+    """The known foam that the test starts from."""
+    thickness: Annotated[float, Field(gt=0, le=50)] = 10
+    """Distance between the two cuts of a strip in mm. The strip is thinner by the gap."""
+    strips: Annotated[tuple[TestStrip, ...], Field(min_length=1, max_length=12)]
+    slit: TestStrip | None = None
+    """A cut that ends in the block, to measure the lag."""
+
+
 SliceShape = Annotated[
-    StepPart | WingPanel | Outline | Rectangle | Circle, Field(discriminator="kind")
+    StepPart | WingPanel | Outline | Rectangle | Circle | FoamTest, Field(discriminator="kind")
 ]
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -16,7 +17,6 @@ from heatcut.limits import check_position
 from heatcut.simulator.cutting import FoamBlock
 from heatcut.simulator.virtual_cut import cut_program
 from heatcut.slicer import SliceRequest, SliceResult, to_job
-from heatcut.slicer.contours import RingPair
 from heatcut.slicer.engine import slice_part
 
 SPAN = 1080.0
@@ -65,8 +65,6 @@ def sliced(
             **changes,
         }
     )
-    from pathlib import Path
-
     return asked, slice_part(asked, machine, Path())
 
 
@@ -83,13 +81,13 @@ def test_correction_keeps_the_shape(shape: dict[str, Any], machine: MachineConfi
         errors = []
         for face, t in (("left", 0.0), ("middle", 0.5)):
             ring = result.foam_target[0]
-            target = shapely.Polygon(RingPair(np.array(ring.left), np.array(ring.right)).at(t))
+            target = shapely.Polygon(np.array(ring.left) * (1 - t) + np.array(ring.right) * t)
             piece = done.piece_like(face, target)
             assert piece is not None
             # Blunt, because no hot wire keeps the last tenths of a sharp trailing edge.
             border = shapely.segmentize(target.buffer(-0.3).buffer(0.3).exterior, 0.5)
             points = shapely.points(shapely.get_coordinates(border))
-            missing = points[~shapely.contains(piece, points)]
+            missing = np.asarray(points)[~shapely.contains(piece, points)]
             errors.append(float(np.max(shapely.distance(missing, piece), initial=0)))
         return errors[0], errors[1]
 

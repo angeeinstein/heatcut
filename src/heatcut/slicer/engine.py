@@ -9,9 +9,11 @@ import numpy as np
 
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
+from heatcut.slicer.foam_test import plan_foam_test
 from heatcut.slicer.models import (
     Body,
     Direction,
+    FoamTest,
     Mesh,
     PanelInfo,
     SliceRequest,
@@ -129,6 +131,10 @@ def _inspect(solid: Solid) -> Body:
 def slice_part(request: SliceRequest, config: MachineConfig, files: Path) -> SliceResult:
     """Raises `JobError` if there is nothing to show; otherwise problems are in the checks."""
     shape = request.shape
+    if isinstance(shape, FoamTest):
+        if request.block is None:
+            raise JobError("Enter the size of the block.")
+        return plan_foam_test(request, shape, config)
     if isinstance(shape, StepPart):
         path = files / shape.file
         _open(path)
