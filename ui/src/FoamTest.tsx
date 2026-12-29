@@ -198,7 +198,7 @@ function Measurements({ project, test, width, job }: { project: Project; test: F
     <section className="panel" aria-label="Measurements">
       <header className="ph"><Icon path={mdiRuler} /><h2>Measurements</h2></header>
       <div className="pad stack">
-        {there && <button className="btn" onClick={() => setEntered(fromSimulator(foam!, job.target))}>Measure the simulated foam</button>}
+        {!!there && <button className="btn" onClick={() => setEntered(fromSimulator(foam!, job.target))}>Measure the simulated foam</button>}
         <div className="strips">
           <span /><span className="mut small">Cut at</span><span className="mut small">Thickness</span><span className="mut small">Clean</span>
           {test.strips.map(({ speed, power }, i) => (

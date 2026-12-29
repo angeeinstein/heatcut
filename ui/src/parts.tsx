@@ -30,6 +30,30 @@ export function Panel(props: { id: string; icon: string; title: string; buttons?
   );
 }
 
+/** Rarely used things inside a panel, with their values in one line. The browser remembers what is open. */
+export function Fold(props: { id: string; title: ReactNode; summary?: ReactNode; show?: boolean; children: ReactNode }) {
+  const key = `heatcut.open.${props.id}`;
+  const [open, setOpen] = useState(() => localStorage.getItem(key) !== null);
+  // Not a button, so that the values can still be looked at while they are locked.
+  return (
+    <details className="fold" open={open || !!props.show}>
+      <summary
+        className="li" onClick={(e) => {
+          e.preventDefault();
+          if (props.show) return;
+          if (open) localStorage.removeItem(key);
+          else localStorage.setItem(key, '1');
+          setOpen(!open);
+        }}
+      >
+        <span>{props.title}</span><span className="mut small n name">{props.summary}</span>
+        <Icon path={mdiChevronDown} className={open || props.show ? '' : 'rot'} />
+      </summary>
+      {props.children}
+    </details>
+  );
+}
+
 export function Field(props: {
   label: string; unit?: string; live?: string; value: string; onChange: (value: string) => void;
   numeric?: boolean; disabled?: boolean; name?: string; onEnter?: () => void; maxLength?: number; placeholder?: string;

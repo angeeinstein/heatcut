@@ -354,3 +354,14 @@ better by 0.01 mm and its thin edge worse by 0.15 mm, so it was left out.
 
 Owner's wish, mainly to see the colour. The browser cuts out the middle and shrinks it to 256
 pixels, about 30 kB, so no file storage is needed.
+
+## 2026-12-29: Prepare folds away what is rarely changed
+
+Prepare had grown with every feature. Name, material, careful/normal/fast, parts and problems stay
+in sight. Position, block size, fine-tuning, wire entry, how to arrange and the older STEP options
+are folded, with their current values in the closed line. The browser remembers what was opened.
+
+- Nothing was removed. A fold opens by itself where it is needed: wire entry in the Entry view,
+  fine-tuning without a material. "Fit the block" appears outside the fold when the block is too small.
+- Checks list only problems; what is fine is one line that opens.
+- After a finished cut of a part in several blocks, the Dashboard leads to the next block.

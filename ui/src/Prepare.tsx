@@ -10,11 +10,11 @@ import { CutDialog, reasonNotReady } from './CutDialog';
 import { FoamTestEditor } from './FoamTest';
 import { LayoutView } from './Layout';
 import { MachineView } from './MachineView';
-import { Confirm, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
-import { PartsPanel, PlacementFields, arrange } from './BlockParts';
+import { Confirm, Fold, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
+import { PartsPanel, PlacementFields, arrange, lies } from './BlockParts';
 import { DEFAULT_SHAPES, type SimpleKind, NewButtons } from './Projects';
 import { PaceChoice, Photo, cuttingOf, paceOf } from './paces';
-import { BlocksPanel, FoamFields, type CutKind } from './Blocks';
+import { BlocksPanel, FoamFields, type CutKind, stepsOf } from './Blocks';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
@@ -133,6 +133,14 @@ function Editor({ project }: { project: Project }) {
     if (panel === spec.panel) change({ cut });
     else void refit({ panel, cut });
   };
+  useEffect(() => {
+    const { next } = useStore.getState();
+    if (next?.project !== project.id) return;
+    useStore.setState({ next: null });
+    if (!spec.gcode && (next.panel !== spec.panel || next.cut !== (spec.cut ?? 'shape'))) pickCut(next.panel, next.cut);
+    // Only when the project is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /** Other foam splits the parts differently, so they start with their first piece again. */
   const pickFoam = (foam: JobSpec['foam']) => {
     if (single) void refit({ foam, panel: 0, cut: 'shape' });
@@ -141,6 +149,13 @@ function Editor({ project }: { project: Project }) {
   const splits = parts.some((p) => p.shape.kind === 'step' || p.shape.kind === 'wing_panel');
   const pieces = single ? [] : job?.parts[active]?.panels ?? []; // a single part has its list of cuts
   const edited = !!spec.gcode;
+  const tight = !!job?.checks.some((check) => check.id === 'block' && check.level === 'error');
+  const fit = (
+    <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => {
+      if (!single) void work(() => arrange(spec, { parts: [] }));
+      else change({ block: roomy(job!.smallest_block, block.x, spec.foam), placement: { ...spec.placement, x: 0, z: 0 } });
+    }}>{single ? 'Fit the block to the part' : 'Fit the block to the parts'}</button>
+  );
   const edit = () => run(async () => setEditing(await programOf(spec)));
 
   return (
@@ -189,34 +204,39 @@ function Editor({ project }: { project: Project }) {
               </label>
             )}
           </div>
-          <div className="pad bt stack">
-            <PlacementFields key={active} placement={part.placement} set={changePlacement} />
-          </div>
+          <Fold id="position" title="Position" summary={lies(part.placement, single)}>
+            <div className="pad stack"><PlacementFields key={active} placement={part.placement} set={changePlacement} /></div>
+          </Fold>
         </section>
         <section className="panel" aria-label="Foam block">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Foam block</h2></header>
-          <div className="pad g2" style={{ gap: '14px 10px' }}>
-            {splits && <FoamFields foam={spec.foam ?? null} onChange={pickFoam} />}
-            <NumberField label="Length" unit="mm" value={block.length} onChange={(length) => changeBlock({ length })} />
-            <NumberField label="Width" unit="mm" value={block.width} onChange={(width) => changeBlock({ width })} />
-            <NumberField label="Height" unit="mm" value={block.height} onChange={(height) => changeBlock({ height })} />
-            <NumberField label="Starts at x" unit="mm" value={block.x} onChange={(x) => changeBlock({ x })} />
-            <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => {
-              if (!single) void work(() => arrange(spec, { parts: [] }));
-              else change({ block: roomy(job!.smallest_block, block.x, spec.foam), placement: { ...spec.placement, x: 0, z: 0 } });
-            }}>{single ? 'Fit the block to the part' : 'Fit the block to the parts'}</button>
-          </div>
+          {(splits || tight) && (
+            <div className="pad g2" style={{ gap: '14px 10px' }}>
+              {splits && <FoamFields foam={spec.foam ?? null} onChange={pickFoam} />}
+              {tight && fit}
+            </div>
+          )}
+          <Fold id="block" show={!splits} title="Size" summary={`${block.length} × ${block.width} × ${block.height} mm`}>
+            <div className="pad g2" style={{ gap: '14px 10px' }}>
+              <NumberField label="Length" unit="mm" value={block.length} onChange={(length) => changeBlock({ length })} />
+              <NumberField label="Width" unit="mm" value={block.width} onChange={(width) => changeBlock({ width })} />
+              <NumberField label="Height" unit="mm" value={block.height} onChange={(height) => changeBlock({ height })} />
+              <NumberField label="Starts at x" unit="mm" value={block.x} onChange={(x) => changeBlock({ x })} />
+              {!tight && fit}
+            </div>
+          </Fold>
         </section>
-        {spec.cut !== 'ends' && <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />}
+        {spec.cut !== 'ends' && <EntryPanel show={view === 'entry'} spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />}
       </fieldset>
       <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)}>
         <CutBar job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
       </Preview>
       <div className="stack">
-        <fieldset disabled={edited}>{single && <BlocksPanel project={project} spec={spec} job={job} onPick={pickCut} />}</fieldset>
+        {single && stepsOf(job?.panels ?? []).length > 1 && <fieldset disabled={edited}><BlocksPanel project={project} spec={spec} job={job} onPick={pickCut} /></fieldset>}
         <section className="panel" aria-label="Cutting">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Cutting</h2></header>
-          <fieldset className="pad stack" disabled={edited}>
+          <fieldset disabled={edited}>
+            <div className="pad stack">
             <div className="row">
             <Photo material={material} />
             <label className="fd" style={{ flex: 1 }}>
@@ -234,6 +254,9 @@ function Editor({ project }: { project: Project }) {
             </label>
             </div>
             {material && <PaceChoice material={material} cutting={cutting} onChange={changeCutting} />}
+            </div>
+            <Fold id="cutting" show={!material} title="Fine-tuning" summary={`${cutting.speed} mm/s, ${cutting.power} W`}>
+            <div className="pad stack">
             <div className="g2" style={{ gap: '14px 10px' }}>
               <NumberField label="Speed" unit="mm/s" value={cutting.speed} onChange={(speed) => changeCutting({ speed })} />
               <NumberField label="Wire power" unit="W" value={cutting.power} onChange={(power) => changeCutting({ power })} />
@@ -258,6 +281,8 @@ function Editor({ project }: { project: Project }) {
               </select>
             </label>
             <div className="mut small">The order and the lower power in thin places are not tested on a real machine yet.</div>
+            </div>
+            </Fold>
           </fieldset>
         </section>
         <Checks spec={spec} job={job} error={error} busy={checked !== spec} />
@@ -313,18 +338,26 @@ export function Checks(props: { spec: JobSpec; job: Job | null; error: string | 
           : [mdiAlertOutline, 'heat', 'The part gets smaller by the melted gap. Enter its width to make up for it']] as [string, string, string][]),
         machine ? [mdiAlertOutline, 'heat', machine] : [mdiCheckCircleOutline, 'ok', 'The machine is ready'],
       ];
+  const fine = (tone: string) => tone === 'ok' || tone === 'mut';
+  const line = ([icon, tone, text]: [string, string, string]) => (
+    <div className="li" style={{ minHeight: 42 }} key={text} role={tone === 'er' ? 'alert' : undefined}>
+      <span className={tone}><Icon path={icon} /></span><span>{text}</span>
+    </div>
+  );
+  const good = lines.filter(([, tone]) => fine(tone));
   return (
     <section className="panel" aria-label="Checks">
       <header className="ph">
         <Icon path={mdiShieldCheckOutline} /><h2>Checks</h2><span className="sp" />
         {props.busy && !error && <span className="mut small" role="status" style={{ paddingRight: 12 }}>Working out the cut…</span>}
       </header>
-      <div style={{ marginTop: -1 }}>
-        {(job || error) && lines.map(([icon, tone, text]) => (
-          <div className="li" style={{ minHeight: 42 }} key={text} role={tone === 'er' ? 'alert' : undefined}>
-            <span className={tone}><Icon path={icon} /></span><span>{text}</span>
-          </div>
-        ))}
+      <div className={props.busy && !error ? 'old' : undefined} style={{ marginTop: -1 }}>
+        {(job || error) && lines.filter(([, tone]) => !fine(tone)).map(line)}
+      {job && !error && good.length > 0 && (
+        <Fold id="checks" title={<span className="row"><span className="ok"><Icon path={mdiCheckCircleOutline} /></span>{good.length < lines.length ? 'The rest is fine' : 'Everything is fine'}</span>}>
+          <div>{good.map(line)}</div>
+        </Fold>
+      )}
       </div>
     </section>
   );
