@@ -22,11 +22,11 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakePrism,
     BRepPrimAPI_MakeSphere,
 )
+from OCP.collections import HArray1_gp_Pnt
 from OCP.GeomAPI import GeomAPI_Interpolate
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Vec
 from OCP.IFSelect import IFSelect_ReturnStatus
 from OCP.STEPControl import STEPControl_StepModelType, STEPControl_Writer
-from OCP.collections import HArray1_gp_Pnt
 
 from heatcut.jobs import naca4
 
