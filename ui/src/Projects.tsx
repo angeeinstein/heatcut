@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { mdiAirplane, mdiDelete, mdiFileMultipleOutline, mdiMagnify, mdiShapeOutline } from '@mdi/js';
-import type { Block, Cutting, JobSpec, Library, Material, Project, Shape } from './api';
-import { CORNER_BOW, newId, put, remove } from './api';
-import { Confirm, Icon, Thumbnail, day, describe } from './parts';
-import { OpenButton } from './step';
+import { mdiAirplane, mdiDelete, mdiFileMultipleOutline, mdiFormatText, mdiMagnify, mdiShapeOutline } from '@mdi/js';
+import type { Block, Cutting, Job, JobSpec, Library, Material, Project, Shape } from './api';
+import { CORNER_BOW, newId, post, put, remove } from './api';
+import { Confirm, Icon, Thumbnail, day, describeAll } from './parts';
+import { FLAT_ROOM, OpenButton, roomy } from './step';
 import { go, run, useStore } from './store';
 
-export type SimpleKind = Exclude<Shape['kind'], 'step'>;
+export type SimpleKind = Exclude<Shape['kind'], 'step' | 'outline'>;
 
 export const DEFAULT_SHAPES: { [K in SimpleKind]: Extract<Shape, { kind: K }> } = {
   wing_panel: {
@@ -15,6 +15,7 @@ export const DEFAULT_SHAPES: { [K in SimpleKind]: Extract<Shape, { kind: K }> } 
   },
   rectangle: { kind: 'rectangle', length: 200, height: 40 },
   circle: { kind: 'circle', diameter: 60 },
+  text: { kind: 'text', text: 'HeatCut', font: 'roboto', height: 80, spacing: 3 },
 };
 
 /** Speed, power and melted gap of a material, or of the reference cut. */
@@ -30,11 +31,19 @@ export async function create(library: Library, shape: Shape, name: string, mater
   if (await run(() => put('/projects', { id, spec, material: material?.id ?? null }))) go(`prepare/${id}`);
 }
 
+/** Letters get a thinner block than a wing, just large enough for them. */
+async function createText(library: Library): Promise<void> {
+  const shape = DEFAULT_SHAPES.text;
+  const spec = { name: 'Text', shape, panel: 0, block: FLAT_ROOM, placement: { x: 0, z: 0 }, cutting: cuttingOf(library.materials[0]), corner_bow: CORNER_BOW } satisfies JobSpec;
+  await run(async () => create(library, shape, 'New text', undefined, roomy((await post<Job>('/job/preview', spec)).smallest_block, 300)));
+}
+
 export function NewButtons() {
   const library = useStore((s) => s.library);
   return (
     <>
       <button className="btn" aria-label="New wing" title="New wing" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.wing_panel, 'New wing')}><Icon path={mdiAirplane} /><span className="hs">New wing</span></button>
+      <button className="btn" aria-label="New text" title="New text" disabled={!library} onClick={() => createText(library!)}><Icon path={mdiFormatText} /><span className="hs">New text</span></button>
       <button className="btn" aria-label="New shape" title="New shape" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.rectangle, 'New shape')}><Icon path={mdiShapeOutline} /><span className="hs">New shape</span></button>
     </>
   );
@@ -49,7 +58,7 @@ export function Projects() {
     .sort((a, b) => b.changed - a.changed);
   return (
     <section className="panel" aria-label="Projects">
-      <header className="ph"><Icon path={mdiFileMultipleOutline} /><h2>Projects</h2><span className="sp" /><NewButtons /><span style={{ marginRight: 4 }}><OpenButton /></span></header>
+      <header className="ph"><Icon path={mdiFileMultipleOutline} className="hs" /><h2>Projects</h2><span className="sp" /><NewButtons /><span style={{ marginRight: 4 }}><OpenButton /></span></header>
       <div className="pad">
         <label className="fd" style={{ margin: 0, maxWidth: 360 }}>
           <input placeholder="Search" aria-label="Search projects" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -66,7 +75,7 @@ export function Projects() {
                 <tr key={p.id} className="open" onClick={() => go(`prepare/${p.id}`)}>
                   <td style={{ width: 88 }}><Thumbnail points={p.sketch} /></td>
                   <td><a href={`#/prepare/${p.id}`}>{p.spec.name}</a></td>
-                  <td className="mut wide">{describe(p.spec.shape, p.source)}{p.spec.gcode ? ', edited G-code' : ''}</td>
+                  <td className="mut wide">{describeAll(p.spec, p.source)}{p.spec.gcode ? ', edited G-code' : ''}</td>
                   <td className="wide">{library!.materials.find((m) => m.id === p.material)?.name ?? '–'}</td>
                   <td className="mut n">{day(p.changed)}</td>
                   <td className="mut n wide">{last ? day(last.started) : 'Never'}</td>
@@ -79,7 +88,7 @@ export function Projects() {
           </tbody>
         </table>
       </div>
-      {library && !projects.length && <p className="pad mut">{search ? 'No project has this name.' : 'No projects yet. Open a STEP file, or start with a wing or a simple shape.'}</p>}
+      {library && !projects.length && <p className="pad mut">{search ? 'No project has this name.' : 'No projects yet. Open a STEP file or a drawing, or start with a wing, a text or a simple shape.'}</p>}
       {deleting && (
         <Confirm
           title={`Delete ${deleting.spec.name}?`} text="The project cannot be brought back. Its cuts stay in the history." action="Delete"

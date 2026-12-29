@@ -18,7 +18,13 @@ from typing import ParamSpec, TypeVar
 
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
-from heatcut.slicer.models import SliceRequest, SliceResult, StepFile
+from heatcut.slicer.models import (
+    ArrangeRequest,
+    Drawing,
+    SliceRequest,
+    SliceResult,
+    StepFile,
+)
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +54,18 @@ def _slice(request: SliceRequest, config: MachineConfig, files: Path) -> SliceRe
     from heatcut.slicer.engine import slice_part
 
     return slice_part(request, config, files)
+
+
+def _arrange(asked: ArrangeRequest, config: MachineConfig, files: Path) -> SliceRequest:
+    from heatcut.slicer.engine import arrange_parts
+
+    return arrange_parts(asked, config, files)
+
+
+def _read_drawing(path: Path, name: str) -> Drawing:
+    from heatcut.slicer.engine import read_drawing
+
+    return read_drawing(path, name)
 
 
 class SlicerService:
@@ -95,6 +113,14 @@ class SlicerService:
     async def slice(self, request: SliceRequest, config: MachineConfig) -> SliceResult:
         """Raises `JobError` with a message for the user."""
         return await self._run(_slice, request, config, self._files)
+
+    async def arrange(self, asked: ArrangeRequest, config: MachineConfig) -> SliceRequest:
+        """Find places for the parts that need little foam."""
+        return await self._run(_arrange, asked, config, self._files)
+
+    async def read_drawing(self, path: Path, name: str) -> Drawing:
+        """Read a DXF or SVG file. `name` is what the user calls it."""
+        return await self._run(_read_drawing, path, name)
 
     def _kill(self) -> None:
         pool, self._pool = self._pool, None

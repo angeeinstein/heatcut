@@ -11,20 +11,27 @@ import numpy as np
 
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
+from heatcut.slicer.arrange import arrange
 from heatcut.slicer.contours import RingPair
 from heatcut.slicer.ends import plan_ends
 from heatcut.slicer.models import (
+    ArrangeRequest,
+    BlockPart,
     Body,
     Direction,
+    Drawing,
     Mesh,
     PanelInfo,
+    Placement,
     SliceRequest,
     SliceResult,
+    SliceShape,
     StepFile,
     StepPart,
     Vector,
     WingPanel,
 )
+from heatcut.slicer.parts import PlacedPart, is_flat, put_together, turned_panel
 from heatcut.slicer.plan import plan, smallest_block
 from heatcut.slicer.ruled import (
     NotCuttable,
@@ -102,14 +109,16 @@ def _slants(panels: list[Panel]) -> int:
     )
 
 
-def split(request: SliceRequest, panels: list[Panel], config: MachineConfig) -> list[Panel]:
+def split(
+    request: SliceRequest, placement: Placement, panels: list[Panel], config: MachineConfig
+) -> list[Panel]:
     """Shorten panels until a block for each can be cut from the foam and by the wire."""
     result: list[Panel] = []
-    for number, panel in enumerate(panels):
+    for panel in panels:
         most = config.wire.cutting_length.value
         if foam := request.foam:
-            whole = request.model_copy(update={"panel": number, "block": None})
-            needed = smallest_block(whole, panel, config).length
+            whole = request.model_copy(update={"block": None})
+            needed = smallest_block(whole, turned_panel(panel, placement), config).length
             long, short = max(foam.length, foam.width), min(foam.length, foam.width)
             most = min(most, long if needed <= short or needed > long else short)
         count = math.ceil(panel.width / most - 1e-6)
@@ -189,24 +198,79 @@ def _inspect(solid: Solid) -> Body:
     )
 
 
-def slice_part(request: SliceRequest, config: MachineConfig, files: Path) -> SliceResult:
-    """Raises `JobError` if there is nothing to show; otherwise problems are in the checks."""
-    shape = request.shape
+def _panels(shape: SliceShape, files: Path, width: float | None) -> list[Panel]:
+    """`width` is for flat shapes, which have none of their own."""
     if isinstance(shape, StepPart):
         path = files / shape.file
         _open(path)
-        panels = _step_panels(path, path.stat().st_mtime_ns, shape)
-    else:
-        width = shape.span if isinstance(shape, WingPanel) else None
-        if width is None:
-            if request.block is None:
-                raise JobError("Enter the width of the block. This shape has none of its own.")
-            width = request.block.width
-        panels = [Panel(0, width, parametric(shape), 0)]
-    if isinstance(shape, StepPart | WingPanel):
-        panels = split(request, panels, config)
-    if request.panel >= len(panels):
+        return _step_panels(path, path.stat().st_mtime_ns, shape)
+    if isinstance(shape, WingPanel):
+        return [Panel(0, shape.span, parametric(shape), 0)]
+    if width is None:
+        raise JobError("Enter the width of the block. This shape has none of its own.")
+    return [Panel(0, width, parametric(shape), 0)]
+
+
+def _placed(
+    part: BlockPart,
+    request: SliceRequest,
+    config: MachineConfig,
+    files: Path,
+    width: float | None,
+) -> PlacedPart:
+    panels = _panels(part.shape, files, width)
+    if not is_flat(part.shape):
+        panels = split(request, part.placement, panels, config)
+    if part.panel >= len(panels):
         raise JobError(f"This part has only {len(panels)} panels.")
+    return PlacedPart(turned_panel(panels[part.panel], part.placement), part.placement, panels)
+
+
+def _all_parts(
+    request: SliceRequest, config: MachineConfig, files: Path
+) -> tuple[list[PlacedPart], float]:
+    """All parts and the width of the block."""
+    width = request.block.width if request.block else None
+    if width is None:
+        # As wide as the widest part that has a width of its own.
+        own = [
+            _placed(p, request, config, files, None) for p in request.parts if not is_flat(p.shape)
+        ]
+        width = max((p.panel.width for p in own), default=None)
+    parts = [_placed(p, request, config, files, width) for p in request.parts]
+    assert width is not None  # a flat shape without one was refused
+    return parts, width
+
+
+def slice_part(request: SliceRequest, config: MachineConfig, files: Path) -> SliceResult:
+    """Raises `JobError` if there is nothing to show; otherwise problems are in the checks."""
+    parts, width = _all_parts(request, config, files)
+    if len(parts) == 1:
+        make = plan_ends if request.cut == "ends" else plan
+        return make(request, parts[0].panels, config)
     if request.cut == "ends":
-        return plan_ends(request, panels, config)
-    return plan(request, panels, config)
+        raise JobError("Slanted ends can only be cut while the part has a block of its own.")
+    return plan(request, parts[0].panels, config, put_together(parts, width, request.cutting.kerf))
+
+
+def arrange_parts(asked: ArrangeRequest, config: MachineConfig, files: Path) -> SliceRequest:
+    """The same request with new places for the parts and a block that fits.
+
+    The block also gets as wide as its widest part.
+    """
+    parts, width = _all_parts(asked.request, config, files)
+    widest = max(part.panel.width for part in parts)
+    if asked.request.block and widest > width + 1e-6:
+        block = asked.request.block.model_copy(update={"width": widest})
+        asked = asked.model_copy(
+            update={"request": asked.request.model_copy(update={"block": block})}
+        )
+        parts, width = _all_parts(asked.request, config, files)
+    flat = [is_flat(part.shape) for part in asked.request.parts]
+    return arrange(asked, parts, flat, width, config)
+
+
+def read_drawing(path: Path, name: str) -> Drawing:
+    from heatcut.slicer import drawing
+
+    return drawing.read_drawing(path, name)

@@ -17,7 +17,11 @@ from heatcut.jobs import JobError, build_program
 from heatcut.simulator.cutting import FoamBlock
 from heatcut.simulator.virtual_cut import CutResult, cut_program
 from heatcut.slicer import SliceRequest, SliceResult, to_job
-from heatcut.slicer.engine import inspect_step, slice_part
+from heatcut.slicer.engine import _panels, inspect_step, slice_part
+from heatcut.slicer.models import Placement, StepPart
+from heatcut.slicer.parts import turned_panel
+from heatcut.slicer.ruled import Panel
+from heatcut.slicer.slants import Slant
 
 KERF = 0.8
 SHEET = {"length": 1250, "width": 600, "height": 100}
@@ -186,3 +190,46 @@ def test_blocks_rest_against_pins(machine: MachineConfig, files: Path) -> None:
     result = slice_part(request("slanted_box", block=beside), pinned, files)
     assert result.pins == ()
     assert any(c.id == "pins" and "354 mm" in c.text for c in result.checks)
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_slanted_ends_turn_with_the_part(flip: bool, machine: MachineConfig, files: Path) -> None:
+    axis = StepPart(kind="step", file="slanted_wing.step", wire_axis=(0, 1, 0))
+    (panel,) = _panels(axis, files, None)
+    turned = turned_panel(panel, Placement(turn=35, flip=flip, mirror=True))
+
+    def meets(p: Panel, slant: Slant | None) -> Any:
+        """The share of the width at which the lines of the outline meet the end."""
+        assert slant
+        left, right = p.rings[0].left, p.rings[0].right
+        gap = slant.y(left) - p.start
+        return gap / (p.width - (slant.y(right) - slant.y(left)))
+
+    before = meets(panel, panel.right_slant)
+    after = meets(turned, turned.left_slant if flip else turned.right_slant)
+    assert after == pytest.approx(1 - before if flip else before)
+    assert (turned.right_slant if flip else turned.left_slant) is None
+
+    result = slice_part(
+        request("slanted_wing", placement={"flip": flip, "mirror": True}, cut="ends"),
+        machine,
+        files,
+    )
+    assert [end is None for end in result.ends] == [not flip, flip]
+
+
+def test_several_parts_with_pieces_and_slanted_ends(machine: MachineConfig, files: Path) -> None:
+    low, high = {"x": 0, "z": -40}, {"x": 0, "z": 40}
+    other = {"shape": WING, "panel": 2, "placement": high}
+    block = {"x": 500, "length": 400, "width": 800, "height": 180}
+    asked = request(WING, placement=low, others=[other], block=block)
+    result = slice_part(asked, machine, files)
+    assert result.ok, result.checks
+    assert [len(part.panels) for part in result.parts] == [3, 3]
+    with pytest.raises(JobError, match="only 3 panels"):
+        slice_part(request(WING, others=[{**other, "panel": 3}], block=block), machine, files)
+
+    asked = request("slanted_wing", placement=low, others=[other], block=block)
+    assert any(c.id == "ends" for c in slice_part(asked, machine, files).checks)
+    with pytest.raises(JobError, match="block of its own"):
+        slice_part(asked.model_copy(update={"cut": "ends"}), machine, files)

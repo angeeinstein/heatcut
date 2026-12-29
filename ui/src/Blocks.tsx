@@ -27,7 +27,8 @@ export function stepsOf(panels: PanelInfo[]): Step[] {
 function useFinished(project: Project): (step: Step) => boolean {
   const cuts = useStore((s) => s.library?.cuts);
   const target = useStore((s) => s.live?.target);
-  const part = (spec: JobSpec) => JSON.stringify([spec.shape, spec.foam ?? null]);
+  const part = ({ shape, foam, others, placement: { turn, flip, mirror } }: JobSpec) =>
+    JSON.stringify([shape, foam ?? null, others ?? [], turn ?? 0, !!flip, !!mirror]);
   const wanted = part(project.spec);
   const done = new Set(
     cuts?.filter((c) => c.project === project.id && c.target === target && c.result === 'finished' && part(c.spec) === wanted)
@@ -78,7 +79,8 @@ const BACK = 'Cut the slanted ends first. Then turn the block back, so that its 
 /** How the block has to lie, for the person who puts it on the table. */
 export function placing(job: Job): string {
   const { block, pins } = job;
-  const side = job.spec.cut === 'ends' ? ` ${ENDS}` : job.panels[job.spec.panel] && slanted(job.panels[job.spec.panel]!) ? ` ${BACK}` : '';
+  const panel = job.parts.length === 1 && job.panels[job.spec.panel];
+  const side = job.spec.cut === 'ends' ? ` ${ENDS}` : panel && slanted(panel) ? ` ${BACK}` : '';
   return `Place the block on the table from x = ${mm(block.x)} to ${mm(block.x + block.length)} mm, centred between the towers.${against(pins)}${side}`;
 }
 

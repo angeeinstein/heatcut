@@ -1,7 +1,8 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { mdiChevronDown, mdiClose } from '@mdi/js';
-import type { Airfoil, Job, Point, Shape } from './api';
+import type { Airfoil, Job, JobSpec, Point, Shape } from './api';
+import { partsOf } from './api';
 
 export const Icon = ({ path, className = '' }: { path: string; className?: string }) => (
   <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
@@ -135,14 +136,33 @@ const airfoilName = (airfoil: Airfoil) => (airfoil.kind === 'naca' ? `NACA ${air
 export const describe = (shape: Shape, source = '') =>
   shape.kind === 'step' ? source || 'STEP file'
   : shape.kind === 'wing_panel' ? `Wing, ${airfoilName(shape.left_airfoil)}, ${shape.left_chord} to ${shape.right_chord} mm`
+  : shape.kind === 'text' ? `“${shape.text.replace(/\s+/g, ' ')}”, ${shape.height} mm high`
+  : shape.kind === 'outline' ? source || shape.source || 'Drawing'
   : shape.kind === 'rectangle' ? `Rectangle, ${shape.length} × ${shape.height} mm`
   : `Circle, ${shape.diameter} mm`;
 
-/** Few enough points of the left end to draw it as a small picture. */
+export const describeAll = (spec: JobSpec, source = '') => {
+  const names = partsOf(spec, source).map((part) => describe(part.shape, part.name));
+  return names.length > 1 ? `${names.length} parts: ${[...new Set(names)].join('; ')}` : names[0]!;
+};
+
+const SKETCH_POINTS = 400;
+
+/** Few enough points of the left end to draw it as a small picture, with all outlines as one line. */
 export function sketch(job: Job): Point[] {
-  const points = job.target.find((ring) => !ring.hole)?.left ?? [];
-  const step = Math.ceil(points.length / 80);
-  return points.filter((_, i) => i % step === 0);
+  const box = (ring: Point[]) => {
+    const [xs, zs] = [ring.map((p) => p[0]), ring.map((p) => p[1])];
+    return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs));
+  };
+  const rings = job.target.map((ring) => ring.left).sort((a, b) => box(b) - box(a)).slice(0, 40);
+  const each = Math.min(80, Math.floor(SKETCH_POINTS / rings.length) - 3);
+  const start = rings[0]?.[0];
+  // The line goes to each outline and back the same way, which leaves no trace when it is filled.
+  return rings.flatMap((ring, i) => {
+    const step = Math.ceil(ring.length / each);
+    const points = ring.filter((_, k) => k % step === 0);
+    return i || rings.length > 1 ? [...points, points[0]!, start!] : points;
+  });
 }
 
 export function Thumbnail({ points, large }: { points: Point[]; large?: boolean }) {
@@ -153,7 +173,7 @@ export function Thumbnail({ points, large }: { points: Point[]; large?: boolean 
   const edge = 0.1 * Math.max(w, h * 1.6);
   return (
     <svg className="th" style={style} viewBox={points.length ? `${x - edge} ${z - edge} ${w + 2 * edge} ${h + 2 * edge}` : undefined} aria-hidden="true">
-      {points.length > 0 && <path className="fm" d={`M${xs.map((px, i) => `${px} ${zs[i]}`).join('L')}Z`} />}
+      {points.length > 0 && <path className="fm" fillRule="evenodd" d={`M${xs.map((px, i) => `${px} ${zs[i]}`).join('L')}Z`} />}
     </svg>
   );
 }

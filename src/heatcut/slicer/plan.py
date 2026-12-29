@@ -9,8 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 import shapely
-from shapely.geometry import LineString, Polygon
-from shapely.geometry.base import BaseGeometry
+from shapely.geometry import LineString
 
 from heatcut.axes import Axis, AxisPosition
 from heatcut.config import MachineConfig
@@ -22,6 +21,7 @@ from heatcut.slicer.kerf import compensate, evened, kerf_at
 from heatcut.slicer.lag import Lag, lead, retraced, trailing
 from heatcut.slicer.models import (
     Check,
+    CutPart,
     Cutting,
     End,
     PanelInfo,
@@ -31,6 +31,8 @@ from heatcut.slicer.models import (
     SliceResult,
     Slit,
 )
+from heatcut.slicer.outlines import distances
+from heatcut.slicer.parts import Together, region, turned_panel
 from heatcut.slicer.pins import pins_for, snapped
 from heatcut.slicer.route import NoRoute, Outside, Route, plan_route
 from heatcut.slicer.ruled import Panel
@@ -213,14 +215,14 @@ def expected_deviation(
         radius = np.maximum(kerf_at(cutting, share) / 2, 1e-3)
         lines = shapely.linestrings(np.stack([path[:-1], path[1:]], axis=1))
         gap = shapely.union_all(shapely.buffer(lines, radius, quad_segs=12))
-        target = _region([ring.at(t) for ring in rings])
+        target = region([ring.at(t) for ring in rings])
         everything = target.buffer(20 + cutting.kerf)
         left_over = everything.difference(gap)
         pieces = [p for p in shapely.get_parts(left_over) if p.intersects(target)]
         kept = [p for p in pieces if p.intersection(target).area > 0.5 * p.area]
         if not kept:
             return math.inf
-        surface = shapely.union_all([p.boundary for p in kept])
+        surface = shapely.GeometryCollection([p.boundary for p in kept])
         # What a round gap can produce at best.
         size = float(np.median(radius))
         reach = target.buffer(size, quad_segs=24).buffer(-size, quad_segs=24)
@@ -230,16 +232,8 @@ def expected_deviation(
             mouth = shapely.linestrings(joint.at(t))
             points = points[shapely.distance(points, mouth) > 3 * np.max(radius)]
         if len(points):
-            worst = max(worst, float(np.max(shapely.distance(points, surface))))
+            worst = max(worst, float(np.max(distances(points, surface))))
     return worst
-
-
-def _region(rings: Sequence[Array]) -> BaseGeometry:
-    """The material, given all outlines. Material may lie inside a hole again."""
-    region: BaseGeometry = Polygon()
-    for ring in sorted((Polygon(r).buffer(0) for r in rings), key=lambda p: -p.area):
-        region = region.symmetric_difference(ring)
-    return region
 
 
 def _bow_fits(
@@ -251,7 +245,7 @@ def _bow_fits(
     config: MachineConfig,
 ) -> Fits:
     """A bow must stay in the waste, inside the block, and above the table."""
-    parts = [_region([ring.at(t) for ring in rings]) for t in (0.0, 0.5, 1.0)]
+    parts = [region([ring.at(t) for ring in rings]) for t in (0.0, 0.5, 1.0)]
     room = cutting.kerf / 2 + _BOW_WALL_MM
     low = np.array([block.x + room, room])
     high = np.array([block.x + block.length - room, block.height - room])
@@ -357,7 +351,7 @@ def describe(
             width=p.width,
             starts_at=p.start,
             deviation=p.deviation,
-            block=smallest_block(upright, p, config),
+            block=smallest_block(upright, turned_panel(p, request.placement), config),
             left_slant=round(p.left_slant.angle, 2) if p.left_slant else 0,
             right_slant=round(p.right_slant.angle, 2) if p.right_slant else 0,
             seen_from_above=_seen_from_above(p),
@@ -366,8 +360,17 @@ def describe(
     )
 
 
-def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) -> SliceResult:
-    """Place one panel in its block, find the path of the wire and check everything."""
+def plan(
+    request: SliceRequest,
+    panels: Sequence[Panel],
+    config: MachineConfig,
+    together: Together | None = None,
+) -> SliceResult:
+    """Place one panel in its block, find the path of the wire and check everything.
+
+    `together` holds all parts if there are several. Then `panels` is only for information.
+    Otherwise the panel is turned as the request asks.
+    """
     checks: list[Check] = []
 
     def check(id: str, bad: bool, text: str, fine: str = "", level: str = "error") -> None:
@@ -378,9 +381,9 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
                 )
             )
 
-    panel = panels[request.panel]
+    panel = together.panel if together else turned_panel(panels[request.panel], request.placement)
     cutting = request.cutting
-    width = request.block.width if request.block else panel.width
+    width = request.block.width if request.block and not together else panel.width
     y = ((width - panel.width) / 2, (width + panel.width) / 2)
 
     def on_foam(rings: Sequence[RingPair]) -> list[RingPair]:
@@ -393,20 +396,38 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
     low, high = _bounds([side for r in foam for side in (r.left, r.right)])
     lift = _lift(panel, cutting, config)
     middle_z = max(block.height / 2 - (low[1] + high[1]) / 2, lift)
-    shift = np.array([block.x + block.length / 2 - (low[0] + high[0]) / 2, middle_z]) + [
-        request.placement.x,
-        request.placement.z,
-    ]
+    if together:
+        shift = np.array([block.x + block.length / 2, block.height / 2])
+        if request.block is None:
+            shift = np.array([shift[0] - (low[0] + high[0]) / 2, middle_z])
+    else:
+        shift = np.array([block.x + block.length / 2 - (low[0] + high[0]) / 2, middle_z]) + [
+            request.placement.x,
+            request.placement.z,
+        ]
     rings = [RingPair(r.left + shift, r.right + shift, r.hole) for r in panel.rings]
     foam = on_foam(rings)
     low, high = _bounds([side for r in foam for side in (r.left, r.right)])
 
-    if panel.width > width + 1e-6:
+    widest = together.widest if together else panel.width
+    what, fits = (
+        ("The parts do", "The parts fit") if together else ("The part does", "The part fits")
+    )
+    if together:
+        check("parts", bool(together.problem), together.problem)
+        check(
+            "ends",
+            any(p.panel.left_slant or p.panel.right_slant for p in together.parts),
+            "A part here has a slanted end, which stays square. "
+            "It can only be cut while the part has a block of its own.",
+            level="warning",
+        )
+    if widest > width + 1e-6:
         checks.append(
             Check(
                 id="block",
                 level="error",
-                text=f"The part is {panel.width:.0f} mm wide, but the block only {width:.0f} mm.",
+                text=f"The part is {widest:.0f} mm wide, but the block only {width:.0f} mm.",
             )
         )
     else:
@@ -420,13 +441,15 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         check(
             "block",
             gap < margin - 1e-6,
-            f"The part does not fit in the block with {MIN_WALL_MM:g} mm of foam around it. "
+            f"{what} not fit in the block with {MIN_WALL_MM:g} mm of foam all around. "
             + (
                 needed
                 if smallest.length > block.length or smallest.height > block.height
+                else "Arrange them again."
+                if together
                 else "Move it closer to the middle."
             ),
-            "The part fits in the block.",
+            f"{fits} in the block.",
         )
     check(
         "width",
@@ -596,10 +619,11 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
 
     clock = np.concatenate([[0.0], np.cumsum(timed.durations)])
     heat_time = config.heater.reheat_time.value
+    infos = describe(request, panels, config)
     order = {"error": 0, "warning": 1, "ok": 2}
     return SliceResult(
         checks=tuple(sorted(checks, key=lambda c: order[c.level])),
-        panels=describe(request, panels, config),
+        panels=infos,
         panel=request.panel,
         block=block,
         upright_block=block,
@@ -613,6 +637,18 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         part_width=panel.width,
         target=tuple(
             Ring(left=_points(r.left), right=_points(r.right), hole=r.hole) for r in rings
+        ),
+        parts=together.cut_parts(shift)
+        if together
+        else (
+            CutPart(
+                left_y=y[0],
+                width=panel.width,
+                rings=tuple(
+                    Ring(left=_points(r.left), right=_points(r.right), hole=r.hole) for r in rings
+                ),
+                panels=infos,
+            ),
         ),
         foam_target=tuple(
             Ring(left=_points(r.left), right=_points(r.right), hole=r.hole) for r in foam

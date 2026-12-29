@@ -29,6 +29,10 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
+def step_files(spec: CutRequest) -> set[str]:
+    return {p.shape.file for p in spec.parts if isinstance(p.shape, StepPart)}
+
+
 def _upgrade(spec: Any) -> Any:
     """Read what was saved before HeatCut had a slicer."""
     if not isinstance(spec, dict) or "cutting" in spec:
@@ -68,7 +72,7 @@ class Project(_Model):
     material: Id | None = None
     source: Annotated[str, Field(max_length=200)] = ""
     """Name of the file it was made from, as the user knows it."""
-    sketch: Annotated[tuple[tuple[float, float], ...], Field(max_length=200)] = ()
+    sketch: Annotated[tuple[tuple[float, float], ...], Field(max_length=600)] = ()
     """Outline of the left end, for the small picture in lists."""
     changed: float = 0
     """Seconds since the epoch, set when it is saved."""
@@ -191,7 +195,7 @@ class LibraryStore:
 
     def uses_file(self, file: str) -> bool:
         specs = [p.spec for p in self.library.projects] + [c.spec for c in self.history.cuts]
-        return any(isinstance(s.shape, StepPart) and s.shape.file == file for s in specs)
+        return any(file in step_files(spec) for spec in specs)
 
     def _save(self, **changes: object) -> None:
         self._library.save(self.library.model_copy(update=changes))
