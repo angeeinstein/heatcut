@@ -5,6 +5,7 @@ import { get, post } from './api';
 import { clock, Confirm, day, Icon } from './parts';
 import { NeedsPin } from './Pin';
 import { run, showError, useStore } from './store';
+import { TOUCHSCREEN } from './touchscreen';
 
 const busy = (state: string) => state === 'requested' || state === 'running';
 const plural = (count: number) => (count === 1 ? '1 change' : `${count} changes`);
@@ -153,7 +154,7 @@ function Log({ run: started }: { run: number }) {
     <>
       <div className="sr" style={{ minHeight: 0, padding: '4px 4px 4px 16px' }}>
         <span className="mut" style={{ flex: 1 }}>Log of the update</span>
-        <button className="btn txt" onClick={copy}><Icon path={mdiContentCopy} />Copy log</button>
+        {!TOUCHSCREEN && <button className="btn txt" onClick={copy}><Icon path={mdiContentCopy} />Copy log</button>}
       </div>
       <pre
         ref={box} className="log" tabIndex={0} aria-label="Log of the update"

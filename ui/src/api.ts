@@ -48,7 +48,12 @@ export interface StateMessage {
   revision: number; // changes when projects, materials or machine values must be loaded again
   action: string | null; // name of the running quick action
   job: Progress | null;
+  usb: UsbStick[]; // in the computer that runs HeatCut
 }
+
+/** With a `problem` it cannot be read. */
+export interface UsbStick { id: string; name: string; problem: string }
+export interface UsbFolder { folders: string[]; files: { name: string; size: number; changed: number | null }[]; complete: boolean }
 
 /** The cut that is running now. Times in seconds. */
 export interface Progress {
@@ -238,6 +243,15 @@ export const get = <T,>(path: string) => request<T>('GET', path);
 export const put = (path: string, body: unknown) => request<void>('PUT', path, body);
 export const post = <T = void,>(path: string, body?: unknown) => request<T>('POST', path, body);
 export const remove = (path: string) => request<void>('DELETE', path);
+
+/** Fetches a file from a USB stick in HeatCut's computer, as if it had been chosen on this device. */
+export async function usbFile(stick: string, path: string, name: string): Promise<File> {
+  try {
+    const response = await fetch(`/api/usb/${stick}/file?path=${encodeURIComponent(path)}`);
+    if (response.ok) return new File([await response.blob()], name);
+  } catch { /* the same for the user */ }
+  throw new Error('The file could not be read from the USB stick. Plug it in again.');
+}
 
 /** crypto.randomUUID exists only on https pages, and HeatCut is usually opened over http. */
 export const newId = () =>

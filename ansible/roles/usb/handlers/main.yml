@@ -1,0 +1,12 @@
+---
+- name: Load the changed service for USB sticks
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  listen: Look for USB sticks
+
+# Also finds a stick that is plugged in already.
+- name: Load the changed rule for USB sticks
+  ansible.builtin.shell:
+    cmd: udevadm control --reload && udevadm trigger --action=add --subsystem-match=block
+  changed_when: true
+  listen: Look for USB sticks

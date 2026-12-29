@@ -274,3 +274,22 @@ One of them joins its letters, so a word stays in one piece. Drawings are DXF (`
 (`svgelements`) files. HeatCut keeps the outlines in the project, not the file. An outline inside
 another one is a hole, and lines whose ends are within 0.05 mm are joined, because CAD programs
 export single lines.
+
+## 2026-12-29: USB sticks are opened read-only by the system
+
+Owner's wish: STEP files from a USB stick, also at the machine without a network. As in the wind
+tunnel controller, the software has no administrator rights, so a small service opens the stick.
+Here it is only ever read, so there is no "Eject" and nothing can be damaged by pulling it out. udev
+starts the service, systemd ends it with the stick, and HeatCut only looks into a folder. The
+browser fetches the file and sends it back like one of its own, so every place that opens a file
+works with sticks without a second way through the program. HeatCut lists and sends only the kinds
+of files it can open, because everybody on the network could ask for them.
+
+## 2026-12-29: The touchscreen runs Chromium in Cage, without a desktop
+
+Owner's wish, optional. The wind tunnel controller uses the desktop of Raspberry Pi OS. HeatCut is
+installed on a plain Debian, so Cage shows the one program and there is nothing to get lost in.
+Chromium may open HeatCut only. The computer's own page is the same interface with `?screen=touch`,
+which adds a keyboard and hides what needs another window. The keyboard types into the field itself
+instead of a dialog of its own, so the checks of the G-code editor stay visible. Its OK key does not
+send Enter, because Enter moves the machine in some fields.

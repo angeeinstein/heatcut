@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { mdiClose, mdiFileUploadOutline } from '@mdi/js';
 import type { Airfoil, BlockPart, Font, Job, OutlineShape, Shape, StepFile, StepShape, TextShape, WingShape } from './api';
 import { get, post } from './api';
+import { pickFile } from './files';
 import { Field, Icon, NumberField } from './parts';
 import { readDrawing } from './BlockParts';
 import { run, showError } from './store';
@@ -48,7 +49,6 @@ function TextFields({ shape, set }: { shape: TextShape; set: Set<TextShape> }) {
 
 /** The size of a drawing is changed as a whole, so that it keeps its shape. */
 function DrawingFields({ shape, onChange }: { shape: OutlineShape; onChange: (shape: Shape) => void }) {
-  const input = useRef<HTMLInputElement>(null);
   const size = [0, 1].map((k) => {
     const values = shape.rings.flatMap((ring) => ring.map((p) => p[k]!));
     return values.reduce((a, b) => Math.max(a, b)) - values.reduce((a, b) => Math.min(a, b));
@@ -62,15 +62,9 @@ function DrawingFields({ shape, onChange }: { shape: OutlineShape; onChange: (sh
         <NumberField label="Length" unit="mm" value={shown(0)} onChange={scaled(0)} />
         <NumberField label="Height" unit="mm" value={shown(1)} onChange={scaled(1)} />
       </div>
-      <button className="btn" onClick={() => input.current?.click()}><Icon path={mdiFileUploadOutline} />Another drawing</button>
-      <input
-        ref={input} type="file" accept=".dxf,.svg" hidden aria-label="Drawing"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void run(async () => onChange((await readDrawing(file)).shape));
-        }}
-      />
+      <button className="btn" onClick={() => pickFile('.dxf,.svg', (file) => void run(async () => onChange((await readDrawing(file)).shape)))}>
+        <Icon path={mdiFileUploadOutline} />Another drawing
+      </button>
     </>
   );
 }
@@ -94,7 +88,6 @@ function Wing({ shape, set }: { shape: WingShape; set: Set<WingShape> }) {
 }
 
 function AirfoilField({ label, airfoil, onChange }: { label: string; airfoil: Airfoil; onChange: (airfoil: Airfoil) => void }) {
-  const input = useRef<HTMLInputElement>(null);
   const read = (file: File) => run(async () => onChange(await post<Airfoil>('/airfoil', { text: await file.text() })));
   return (
     <div className="row" style={{ gap: 2 }}>
@@ -104,15 +97,7 @@ function AirfoilField({ label, airfoil, onChange }: { label: string; airfoil: Ai
           : <Field label={label} disabled value={airfoil.name || 'From a file'} onChange={() => undefined} />}
       </div>
       {airfoil.kind === 'points' && <button className="ib" aria-label={`Use a NACA number for the ${label.toLowerCase()}`} onClick={() => onChange({ kind: 'naca', code: '2412' })}><Icon path={mdiClose} /></button>}
-      <button className="ib" title="Open a .dat file" aria-label={`Open a file for the ${label.toLowerCase()}`} onClick={() => input.current?.click()}><Icon path={mdiFileUploadOutline} /></button>
-      <input
-        ref={input} type="file" accept=".dat,.txt" hidden aria-label={`${label} file`}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void read(file);
-        }}
-      />
+      <button className="ib" title="Open a .dat file" aria-label={`Open a file for the ${label.toLowerCase()}`} onClick={() => pickFile('.dat,.txt', read)}><Icon path={mdiFileUploadOutline} /></button>
     </div>
   );
 }

@@ -1,11 +1,12 @@
 // The parts that are cut from one block: the list, new ones, and arranging them.
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   mdiAirplane, mdiContentCopy, mdiCubeOutline, mdiDelete, mdiFlipHorizontal, mdiFormatText, mdiPlus, mdiShapeOutline, mdiViewGridOutline,
   mdiVectorPolyline,
 } from '@mdi/js';
 import type { BlockPart, Drawing, JobSpec, Placement } from './api';
 import { partsOf, post } from './api';
+import { pickFile } from './files';
 import { Dialog, Icon, NumberField, describe } from './parts';
 import { DEFAULT_SHAPES, type SimpleKind } from './Projects';
 import { uploadStep } from './step';
@@ -93,8 +94,6 @@ const KINDS: [SimpleKind, string, string][] = [
 
 function AddDialog({ onAdd, onClose }: { onAdd: (part: BlockPart) => void; onClose: () => void }) {
   const [reading, setReading] = useState(false);
-  const step = useRef<HTMLInputElement>(null);
-  const drawing = useRef<HTMLInputElement>(null);
   const read = async (work: () => Promise<BlockPart>) => {
     setReading(true);
     try {
@@ -105,22 +104,15 @@ function AddDialog({ onAdd, onClose }: { onAdd: (part: BlockPart) => void; onClo
       setReading(false);
     }
   };
-  const file = (input: typeof step, label: string, accept: string, work: (file: File) => Promise<BlockPart>) => (
-    <input
-      ref={input} type="file" accept={accept} hidden aria-label={label}
-      onChange={(e) => {
-        const chosen = e.target.files?.[0];
-        e.target.value = '';
-        if (chosen) void read(() => work(chosen));
-      }}
-    />
-  );
+  const file = (endings: string, shapeOf: (file: File) => Promise<{ shape: BlockPart['shape'] }>) => pickFile(endings, (chosen) => void read(
+    async () => ({ name: chosen.name.slice(0, 200), shape: (await shapeOf(chosen)).shape, panel: 0, placement: AT_CENTRE }),
+  ));
   return (
     <Dialog title="Add a part" onClose={onClose}>
       {reading ? <p role="status">Reading the file…</p> : (
         <div className="g2">
-          <button className="btn" onClick={() => step.current?.click()}><Icon path={mdiCubeOutline} />STEP file</button>
-          <button className="btn" onClick={() => drawing.current?.click()}><Icon path={mdiVectorPolyline} />Drawing</button>
+          <button className="btn" onClick={() => file('.step,.stp', uploadStep)}><Icon path={mdiCubeOutline} />STEP file</button>
+          <button className="btn" onClick={() => file('.dxf,.svg', readDrawing)}><Icon path={mdiVectorPolyline} />Drawing</button>
           {KINDS.map(([kind, name, icon]) => (
             <button className="btn" key={kind} onClick={() => { onAdd({ name: '', shape: DEFAULT_SHAPES[kind], panel: 0, placement: AT_CENTRE }); onClose(); }}>
               <Icon path={icon} />{name}
@@ -129,8 +121,6 @@ function AddDialog({ onAdd, onClose }: { onAdd: (part: BlockPart) => void; onClo
         </div>
       )}
       <p className="mut small">A drawing is a DXF or SVG file with closed outlines. It is cut straight through the whole width of the block.</p>
-      {file(step, 'STEP file for a part', '.step,.stp', async (chosen) => ({ name: chosen.name.slice(0, 200), shape: (await uploadStep(chosen)).shape, panel: 0, placement: AT_CENTRE }))}
-      {file(drawing, 'Drawing for a part', '.dxf,.svg', async (chosen) => ({ name: chosen.name.slice(0, 200), shape: (await readDrawing(chosen)).shape, panel: 0, placement: AT_CENTRE }))}
     </Dialog>
   );
 }

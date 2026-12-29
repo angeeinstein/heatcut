@@ -28,10 +28,13 @@ Usage: ./heatcut [command] [args]
                  (install, repair; safe to run again at any time)
   update         Get the newest version (git pull) and apply it
   rollback       Go back to the version before the last update, and apply it
+  touchscreen on|off
+                 Show HeatCut, and nothing else, on this computer's own screen
   info           Address, version, state and admin PIN of HeatCut
-  logs [part]    Logs of app (default; also the simulator) or update (started in HeatCut)
+  logs [part]    Logs of app (default; also the simulator), update (started in HeatCut),
+                 touchscreen or usb
 
-Tags: base, app (comma-separated).
+Tags: base, app, usb, touchscreen (comma-separated).
 apply, update and rollback refuse to start while a job runs, because they restart HeatCut.
 The update button in HeatCut runs "update" too, through heatcut-update.service.
 USAGE
@@ -175,6 +178,9 @@ make_config() {
   [[ $created == true ]] || return 0
 
   if { : </dev/tty; } 2>/dev/null; then
+    if can_have_touchscreen && [[ "$(ask "Show HeatCut, and nothing else, on this computer's own screen? (y/n)" n)" == [yYjJ]* ]]; then
+      set_setting hc_touchscreen true
+    fi
     zone="$(ask "Time zone" Europe/Vienna)"
     until valid_timezone "$zone"; do
       zone="$(ask "Unknown time zone; e.g. Europe/Vienna, Europe/Berlin, UTC" Europe/Vienna)"
@@ -184,6 +190,11 @@ make_config() {
     echo "No terminal: using the time zone in config/local.yml ($(setting hc_timezone))."
   fi
   echo "Saved config/local.yml."
+}
+
+# Not in a container, and not beside a desktop.
+can_have_touchscreen() {
+  ! systemd-detect-virt --quiet --container && [[ ! -e /etc/systemd/system/display-manager.service ]]
 }
 
 ask() { # <prompt> <default> -> answer on stdout
@@ -227,6 +238,24 @@ playbook() { # <tags> [ansible-playbook arguments...]
 cmd_apply() { # [tags]
   refuse_during_job
   playbook "${1:-}" --diff
+}
+
+cmd_touchscreen() { # on|off
+  check_account
+  [[ -f "$CONFIG" ]] || die "config/local.yml is missing; run ./heatcut setup first"
+  case "${1:-}" in
+    on)
+      can_have_touchscreen || die "this needs a real or virtual computer (not a container) without a desktop"
+      hold_lock
+      set_setting hc_touchscreen true
+      ;;
+    off)
+      hold_lock
+      set_setting hc_touchscreen false
+      ;;
+    *) die "usage: ./heatcut touchscreen on|off" ;;
+  esac
+  cmd_apply
 }
 
 # ---- Update and rollback ---------------------------------------------------------------------
@@ -352,7 +381,9 @@ cmd_logs() {
   case "${1:-app}" in
     app) unit=heatcut ;;
     update) unit=heatcut-update ;;
-    *) die "usage: ./heatcut logs [app|update]" ;;
+    touchscreen) unit=heatcut-touchscreen ;;
+    usb) unit='heatcut-usb@*' ;;
+    *) die "usage: ./heatcut logs [app|update|touchscreen|usb]" ;;
   esac
   [[ ! -t 1 ]] || follow=(--follow)
   as_root journalctl --unit "$unit" --lines 200 --no-pager "${follow[@]}"
@@ -403,6 +434,7 @@ main() {
     apply) cmd_apply "$@" ;;
     update) cmd_update ;;
     rollback) cmd_rollback ;;
+    touchscreen) cmd_touchscreen "$@" ;;
     info) cmd_info ;;
     logs) cmd_logs "$@" ;;
     # Used by the playbook and the update service.

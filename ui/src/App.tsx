@@ -6,15 +6,18 @@ import {
 import { Advanced } from './Advanced';
 import { post } from './api';
 import { Dashboard } from './Dashboard';
+import { FilePicker } from './files';
 import { History } from './History';
 import { Materials } from './Materials';
 import { LockButton, PinRequest } from './Pin';
 import { Icon } from './parts';
+import { Keyboard } from './Keyboard';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
 import { Settings } from './Settings';
 import { OpenButton, openFile } from './step';
 import { go, run, useStore } from './store';
+import { TOUCHSCREEN } from './touchscreen';
 
 const PAGES: Record<string, [string, string, (argument: string) => ReactNode]> = {
   dashboard: ['Dashboard', mdiMonitorDashboard, () => <Dashboard />],
@@ -70,6 +73,8 @@ export function App() {
         {PAGES[current]![2](argument)}
       </main>
       <PinRequest />
+      <FilePicker />
+      {TOUCHSCREEN && <Keyboard />}
       {toast && (
         <div className="toast" role="alert" key={toast.id}>
           <span>{toast.text}</span>
@@ -90,7 +95,7 @@ function FullScreen() {
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
-  if (!document.fullscreenEnabled) return null;
+  if (TOUCHSCREEN || !document.fullscreenEnabled) return null;
   const name = full ? 'Leave full screen' : 'Full screen';
   return (
     <button className="ib" title={name} aria-label={name} onClick={() => run(() => (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()))}>

@@ -26,3 +26,12 @@ hc_port: 80
 # A machine.toml for this machine, e.g. /etc/heatcut/machine.toml. Empty: the values in the
 # repository (src/heatcut/config/machine.toml).
 hc_machine_config: ""
+
+# ---- touchscreen ----------------------------------------------------------------------
+# true: this computer has a screen of its own, and it shows HeatCut and nothing else, from the
+# start of the computer on. Needs a Debian without a desktop. ./heatcut touchscreen on|off sets it.
+hc_touchscreen: false
+# The letters on the keyboard on the screen: qwertz or qwerty.
+hc_touchscreen_keyboard: qwertz
+# Size of everything on the screen, e.g. 1.25 to make it a quarter larger.
+hc_touchscreen_scale: 1

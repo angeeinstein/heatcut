@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -25,6 +25,7 @@ from heatcut.app.gcode import GcodeError, Reader, read_lines
 from heatcut.app.library import Id, Material, Project, QuickAction, Target
 from heatcut.app.settings import Connection
 from heatcut.app.updates import LogPart, UpdateCheck, Updater
+from heatcut.app.usb import UsbError, UsbFolder
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
 from heatcut.config import iter_params
@@ -141,6 +142,7 @@ def state_message(core: Core) -> dict[str, Any]:
         "target": core.settings.current.connection.target,
         "time_factor": core.time_factor,
         "update": _update_message(core.updater) if core.updater.available else None,
+        "usb": [stick.model_dump() for stick in core.usb.list()],
         "events": [
             {"id": e.id, "time": e.time, "level": e.level, "text": e.text}
             for e in controller.events
@@ -350,6 +352,17 @@ def _routes(core: Core) -> APIRouter:
             raise JobError("This is not a file of HeatCut.")
         return {"file": file, **(await core.inspect(file)).model_dump()}
 
+    @router.get("/usb/{stick}")
+    def usb_folder(stick: str, folder: Annotated[str, Query(max_length=4000)] = "") -> UsbFolder:
+        """What is in a folder of a USB stick at the computer that runs HeatCut."""
+        return core.usb.open_folder(stick, folder)
+
+    @router.get("/usb/{stick}/file")
+    def usb_file(stick: str, path: Annotated[str, Query(max_length=4000)]) -> FileResponse:
+        """The browser then sends it back like a file of its own."""
+        file = core.usb.file(stick, path)
+        return FileResponse(file, media_type="application/octet-stream", filename=file.name)
+
     @router.post("/drawing")
     async def drawing(request: Request, name: Annotated[str, Query(max_length=200)]) -> Drawing:
         """Upload a DXF or SVG file as the body of the request, and get its outlines."""
@@ -511,8 +524,9 @@ def create_app(core: Core, frontend: Path | None = None) -> FastAPI:
     async def wrong_input(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=422)
 
+    @app.exception_handler(UsbError)
     @app.exception_handler(CommandRejected)
-    async def rejected(request: Request, error: CommandRejected) -> JSONResponse:
+    async def rejected(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=409)
 
     @app.exception_handler(ConnectionLost)

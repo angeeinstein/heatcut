@@ -27,6 +27,15 @@ too, for example in a container.
 `curl -fsSL https://raw.githubusercontent.com/angeeinstein/heatcut/my-branch/install.sh | HC_BRANCH=my-branch bash`.
 Updates then follow that branch, until you run the command with `HC_BRANCH=main`.
 
+**With its own screen:** on a PC without a desktop, the installer asks whether its screen should show
+HeatCut and nothing else. `./heatcut touchscreen on` and `./heatcut touchscreen off` change that
+later. HeatCut then opens there at every start, with a keyboard on the screen. To try how that
+looks, open `http://<address of the machine>/?screen=touch` in any browser.
+
+**USB sticks:** plug a stick into the computer that runs HeatCut and press *Open file*. FAT32, exFAT
+and NTFS work. HeatCut only reads from it, so it can be pulled out at any time. A stick in your own
+laptop or tablet works like any other file there. In a container, only the latter is possible.
+
 There is no login, so everyone in the same network can operate the machine. Use it only in a
 network you trust. Changes to the settings, materials and quick actions and installing updates need
 the admin PIN. It is `1234` until you change it under Settings, Admin PIN. `./heatcut info` shows it
@@ -40,7 +49,8 @@ In the checkout (`~/heatcut`):
 | `./heatcut apply` | Repair: apply this version again (safe at any time) |
 | `./heatcut rollback` | Back to the version before the last update |
 | `./heatcut info` | Address, version, state and admin PIN |
-| `./heatcut logs [app\|update]` | Logs |
+| `./heatcut touchscreen on\|off` | Show HeatCut on this computer's own screen |
+| `./heatcut logs [app\|update\|touchscreen\|usb]` | Logs |
 
 The same is in HeatCut under Settings, Software update: it looks for a new version, lists what
 changed, and shows the progress and the full log while it installs.
@@ -89,6 +99,7 @@ Dashboard shows the simulated foam and can speed up simulated time. The simulato
 | `HEATCUT_UI_DIR` | `ui/dist` in the repository | Built browser interface |
 | `HEATCUT_MACHINE_CONFIG` | built-in `machine.toml` | Default machine values; changes made in the settings are kept in the data directory |
 | `HEATCUT_UPDATE_STATUS` | not set | Set by the installer; turns on updates in the settings |
+| `HEATCUT_USB_DIR` | not set | Set by the installer; where the USB sticks of this computer are opened |
 | `HEATCUT_COMMIT`, `HEATCUT_COMMIT_DATE`, `HEATCUT_BRANCH` | not set | Set by the installer; the installed version |
 
 ## Development
@@ -113,6 +124,8 @@ uv run ruff check
 - `src/heatcut/app/admin.py`: the admin PIN, and how a new setting is protected with it
 - `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
+- `tools/usb_stick.py`, `src/heatcut/app/usb.py`: USB sticks in the computer that runs HeatCut
+- `ui/src/files.tsx`: use `pickFile` wherever a file is opened, so that it also works from those sticks
 - `install.sh`, `heatcut`, `ansible/`, `tools/update_job.py`: installer and updates; check changes with `shellcheck install.sh heatcut`
   and `ansible-lint -c ansible/ansible-lint.yml ansible/site.yml`
 - `ui/`: browser interface; `npm run dev` there reloads on every change

@@ -1,0 +1,14 @@
+# Managed by HeatCut (ansible/roles/usb): opens the USB stick %I for HeatCut, read-only.
+# udev starts it when the stick is plugged in, and it ends when the stick is pulled out.
+[Unit]
+Description=USB stick %I for HeatCut
+BindsTo=dev-%i.device
+# After the disks this computer uses itself, so that they can be told apart.
+After=dev-%i.device local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/install -d -o root -g heatcut -m 0750 /run/heatcut-usb
+ExecStart=/opt/heatcut/bin/usb-stick add %I
+ExecStopPost=/opt/heatcut/bin/usb-stick remove %I

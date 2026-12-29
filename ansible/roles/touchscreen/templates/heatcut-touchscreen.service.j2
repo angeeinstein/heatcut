@@ -1,0 +1,31 @@
+# Managed by HeatCut (ansible/roles/touchscreen): HeatCut on this computer's own screen. Cage shows
+# one program, full screen, without a desktop. Ctrl+Alt+F2 on a keyboard still opens a login.
+[Unit]
+Description=HeatCut on the touchscreen
+After=systemd-user-sessions.service systemd-logind.service getty@tty1.service heatcut.service
+Wants=systemd-logind.service
+Conflicts=getty@tty1.service
+ConditionPathExists=/dev/tty0
+
+[Service]
+User=heatcut-screen
+PAMName=login
+WorkingDirectory=/var/lib/heatcut-screen
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+ExecStart=/usr/bin/cage -s -- /opt/heatcut/bin/touchscreen "{{ touchscreen_url }}" {{ hc_touchscreen_scale }}
+Restart=always
+# Slower and slower, up to a minute, as long as there is no screen.
+RestartSec=3
+RestartSteps=5
+RestartMaxDelaySec=60
+
+[Install]
+WantedBy=multi-user.target

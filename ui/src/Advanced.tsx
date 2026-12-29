@@ -103,7 +103,7 @@ function Console() {
       <div className="row pad bt">
         <label className="fd" style={{ flex: 1, margin: 0 }}>
           <input
-            ref={input} value={line} aria-label="G-code" placeholder="G1 X300 A300 F600" spellCheck={false} autoComplete="off" autoCapitalize="characters"
+            ref={input} value={line} aria-label="G-code" placeholder="G1 X300 A300 F600" spellCheck={false} autoComplete="off" autoCapitalize="characters" enterKeyHint="send"
             style={{ fontFamily: '"Roboto Mono", monospace' }} onChange={(e) => setLine(e.target.value.toUpperCase())}
             onKeyDown={(e) => {
               if (e.key === 'Enter') send();

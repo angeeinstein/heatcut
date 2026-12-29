@@ -18,6 +18,7 @@ from heatcut.app.library import CutRecord, LibraryStore, Project, new_id, step_f
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Installed, Updater
+from heatcut.app.usb import UsbSticks
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
 from heatcut.config import MachineConfig, iter_params, with_values
@@ -52,6 +53,7 @@ class Core:
         simulator: SimulatorProcess,
         update_status_file: Path | None = None,
         installed: Installed | None = None,
+        usb_folder: Path | None = None,
     ) -> None:
         """`config` holds the machine values without the changes made by the user."""
         self._default_config = config
@@ -70,6 +72,7 @@ class Core:
         self.settings = SettingsStore(data_folder)
         self.simulator = simulator
         self.updater = Updater(data_folder, update_status_file, installed or Installed())
+        self.usb = UsbSticks(usb_folder)
         self.controller = MachineController(
             self._connect,
             self.config,

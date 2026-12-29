@@ -200,3 +200,19 @@ fieldset:disabled{opacity:.55}
 .pin .dots .on{background:var(--ac);border-color:var(--ac)}
 .pin .keys{display:grid;grid-template-columns:repeat(3,72px);gap:8px}
 .pin .keys .btn{height:52px;padding:0;font-size:18px!important}
+.files{max-height:min(420px,50dvh);overflow:auto;border-bottom:1px solid var(--l)}
+.files .li{min-height:56px}
+.files .li:disabled{cursor:progress}
+.keyboard{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;gap:6px;justify-content:center;padding:8px;background:var(--h);box-shadow:0 -2px 10px rgba(0,0,0,.45);touch-action:none;user-select:none}
+.keyboard>div{display:flex;gap:6px;justify-content:center;width:min(1000px,calc(100vw - 16px))}
+.keyboard button{flex:1 1 0;min-width:0;height:clamp(40px,7dvh,58px);border:0;border-radius:4px;background:var(--b);color:var(--t);font:500 20px Roboto,sans-serif;display:grid;place-items:center;padding:0;cursor:pointer}
+.keyboard button:active{background:var(--bh)}
+.keyboard .fn{flex-grow:1.5;font-size:15px;color:var(--m);background:var(--p)}
+.keyboard .on{color:var(--act);background:var(--acs)}
+.keyboard .main{background:#1976d2;color:#fff}
+.keyboard .space{flex-grow:6}
+.keyboard.numbers>div{width:min(420px,calc(100vw - 16px))}
+.typing .hc{height:calc(100dvh - var(--kb))}
+.typing .dialog{max-height:calc(100dvh - var(--kb) - 16px);margin-top:8px}
+.typing .dialog.full{height:calc(100dvh - var(--kb) - 16px)}
+.hc .stopb{height:auto}

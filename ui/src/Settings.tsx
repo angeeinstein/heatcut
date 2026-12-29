@@ -10,6 +10,7 @@ import { Confirm, Icon, Seg, toNumber } from './parts';
 import { AdminPin, NeedsPin } from './Pin';
 import { Software } from './Software';
 import { go, run, setTheme, showError, useStore } from './store';
+import { TOUCHSCREEN } from './touchscreen';
 
 const HOMING = /\.hom(e|ing)_/;
 
@@ -79,7 +80,7 @@ function ConnectionSettings() {
         <span style={{ flex: 1 }}>Machine</span>
         <div style={{ width: 260 }}><Seg label="Machine" value={draft.target} onChange={choose} options={[['simulator', 'Simulator'], ['machine', 'Real machine']]} /></div>
       </div>
-      {draft.target === 'simulator' ? (
+      {draft.target === 'simulator' ? !TOUCHSCREEN && (
         <div className="sr">
           <span style={{ flex: 1 }}>Simulator view<br /><span className="mut small">The simulated machine by itself, with its own time control</span></span>
           <a className="btn" href={`http://${location.hostname}:${viewPort}/`} target="_blank" rel="noreferrer">Open in a new tab</a>

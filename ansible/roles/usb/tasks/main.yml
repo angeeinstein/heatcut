@@ -1,0 +1,44 @@
+---
+# USB sticks in this computer: HeatCut can open files from them. They are read-only, so they can
+# be pulled out at any time. FAT and exFAT are in the kernel, NTFS needs ntfs-3g.
+- name: Install what reads USB sticks formatted by Windows
+  ansible.builtin.apt:
+    name: ntfs-3g
+    state: present
+    install_recommends: false
+
+- name: Create the folder for HeatCut's own programs
+  ansible.builtin.file:
+    path: /opt/heatcut/bin
+    state: directory
+    mode: "0755"
+
+- name: Install the program that opens USB sticks
+  ansible.builtin.copy:
+    src: "{{ hc_checkout }}/tools/usb_stick.py"
+    dest: /opt/heatcut/bin/usb-stick
+    mode: "0755"
+
+- name: Install the service for USB sticks
+  ansible.builtin.template:
+    src: heatcut-usb@.service.j2
+    dest: /etc/systemd/system/heatcut-usb@.service
+    mode: "0644"
+  notify: Look for USB sticks
+
+# UDISKS_AUTO keeps a desktop, if there is one, from opening the stick first. The last type of
+# partition is the small one for starting a computer from the stick.
+- name: Open USB sticks when they are plugged in
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/90-heatcut-usb.rules
+    content: |
+      # Managed by HeatCut (ansible/roles/usb).
+      ACTION=="remove", GOTO="heatcut_end"
+      SUBSYSTEM!="block", GOTO="heatcut_end"
+      SUBSYSTEMS!="usb", GOTO="heatcut_end"
+      ENV{UDISKS_AUTO}="0"
+      ENV{ID_PART_ENTRY_TYPE}=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b", GOTO="heatcut_end"
+      ENV{ID_FS_USAGE}=="filesystem|crypto", TAG+="systemd", ENV{SYSTEMD_WANTS}+="heatcut-usb@%k.service"
+      LABEL="heatcut_end"
+    mode: "0644"
+  notify: Look for USB sticks

@@ -15,6 +15,7 @@ import { DEFAULT_SHAPES, type SimpleKind, NewButtons, cuttingOf } from './Projec
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
+import { TOUCHSCREEN } from './touchscreen';
 import { EntryPanel, EntryView, type EntryProps, type Way } from './WireEntry';
 
 // The text editor is large and rarely needed, so it is loaded when it is opened.
@@ -407,7 +408,7 @@ function Code({ spec, ready, onEdit }: { spec: JobSpec; ready: boolean; onEdit: 
       <div className="view3d tall code-view"><Suspense><CodeText text={code} /></Suspense></div>
       <div className="row pad bt">
         <span className="mut">{spec.gcode ? 'Edited by hand.' : 'Made from the shape.'}</span><span className="sp" />
-        <button className="btn" disabled={!code} onClick={download}>Download</button>
+        {!TOUCHSCREEN && <button className="btn" disabled={!code} onClick={download}>Download</button>}
         <button className="btn" disabled={!code || (!ready && !spec.gcode)} onClick={onEdit}><Icon path={mdiPencil} />Edit</button>
       </div>
     </>

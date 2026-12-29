@@ -44,6 +44,7 @@ def main() -> None:
             date=os.environ.get("HEATCUT_COMMIT_DATE", ""),
             branch=os.environ.get("HEATCUT_BRANCH", ""),
         ),
+        usb_folder=_path("HEATCUT_USB_DIR"),
     )
     app = create_app(core, ui)
     logging.info("HeatCut runs at http://%s:%d", "localhost" if host == "0.0.0.0" else host, port)

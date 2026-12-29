@@ -46,6 +46,37 @@
         quiet: true
       tags: always
 
+    # A container shares its screen and USB ports with other systems, so it gets neither.
+    - name: Find out whether this is a container
+      ansible.builtin.command: systemd-detect-virt --container
+      register: hc_container
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: always
+
+    - name: Look for a desktop
+      ansible.builtin.stat:
+        path: /etc/systemd/system/display-manager.service
+      register: hc_desktop
+      tags: always
+
+    - name: Check that this machine can show HeatCut on its own screen
+      ansible.builtin.assert:
+        that:
+          - hc_container.rc != 0
+          - not hc_desktop.stat.exists
+          - hc_touchscreen_keyboard in ['qwertz', 'qwerty']
+          - hc_touchscreen_scale | float >= 0.5
+          - hc_touchscreen_scale | float <= 4
+        fail_msg: >-
+          heatcut: The touchscreen mode needs a real or virtual computer (not a container) without a
+          desktop, hc_touchscreen_keyboard qwertz or qwerty, and hc_touchscreen_scale from 0.5 to 4.
+          Nothing was changed. Without it: ./heatcut touchscreen off
+        quiet: true
+      when: hc_touchscreen | bool
+      tags: always
+
     - name: Look up the account that owns the checkout
       ansible.builtin.getent:
         database: passwd
@@ -60,6 +91,8 @@
   roles:
     - {role: base, tags: base}
     - {role: app, tags: app}
+    - {role: usb, tags: usb, when: hc_container.rc != 0}
+    - {role: touchscreen, tags: touchscreen}
 
   post_tasks:
     - name: Check whether a restart is pending

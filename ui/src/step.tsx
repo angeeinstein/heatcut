@@ -1,8 +1,8 @@
 // Opening STEP files and drawings.
-import { useRef } from 'react';
 import { mdiFileUploadOutline } from '@mdi/js';
 import type { Block, Job, JobSpec, Shape, StepFile, StepShape } from './api';
 import { CORNER_BOW, newId, post, put } from './api';
+import { pickFile } from './files';
 import { Icon, sketch } from './parts';
 import { readDrawing } from './BlockParts';
 import { go, showError, useStore } from './store';
@@ -63,21 +63,10 @@ export async function openFile(file: File): Promise<void> {
 }
 
 export function OpenButton({ className = 'btn pri' }: { className?: string }) {
-  const input = useRef<HTMLInputElement>(null);
   const opening = useStore((s) => s.opening);
   return (
-    <>
-      <button className={className} disabled={opening} onClick={() => input.current?.click()}>
-        <Icon path={mdiFileUploadOutline} />{opening ? 'Reading the file…' : 'Open file'}
-      </button>
-      <input
-        ref={input} type="file" accept=".step,.stp,.dxf,.svg" hidden aria-label="STEP file or drawing"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void openFile(file);
-        }}
-      />
-    </>
+    <button className={className} disabled={opening} onClick={() => pickFile('.step,.stp,.dxf,.svg', openFile)}>
+      <Icon path={mdiFileUploadOutline} />{opening ? 'Reading the file…' : 'Open file'}
+    </button>
   );
 }

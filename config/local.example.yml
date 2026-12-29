@@ -17,5 +17,8 @@ hc_timezone: Europe/Vienna
 # Machine values of your own instead of the ones in the repository.
 # hc_machine_config: /etc/heatcut/machine.toml
 
+# This computer has its own screen, which shows HeatCut and nothing else.
+# hc_touchscreen: true
+
 # Only this machine may open HeatCut (e.g. with a screen at the cutter), nobody on the network.
 # hc_host: 127.0.0.1

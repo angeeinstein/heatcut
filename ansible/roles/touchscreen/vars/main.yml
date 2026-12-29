@@ -1,0 +1,21 @@
+---
+touchscreen_site: "{{ '127.0.0.1' if hc_host == '0.0.0.0' else hc_host }}:{{ hc_port }}"
+# The interface then has its own keyboard and leaves out what makes no sense there.
+touchscreen_url: "http://{{ touchscreen_site }}/?screen=touch&keyboard={{ hc_touchscreen_keyboard }}"
+touchscreen_policies:
+  URLBlocklist: ["*"]
+  URLAllowlist: ["{{ touchscreen_site }}"]
+  # Files come from USB sticks, through HeatCut.
+  AllowFileSelectionDialogs: false
+  DownloadRestrictions: 3
+  PrintingEnabled: false
+  DeveloperToolsAvailability: 2
+  IncognitoModeAvailability: 1
+  TranslateEnabled: false
+  PasswordManagerEnabled: false
+  AutofillAddressEnabled: false
+  AutofillCreditCardEnabled: false
+  BrowserSignin: 0
+  SyncDisabled: true
+  DefaultBrowserSettingEnabled: false
+  MetricsReportingEnabled: false
