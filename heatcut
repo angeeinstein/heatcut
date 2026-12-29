@@ -107,7 +107,9 @@ hold_lock() {
   command -v flock >/dev/null || return 0
   local answer=""
   # shellcheck disable=SC2016  # $1 is the watcher's own argument
-  coproc LOCK_WATCHER { flock -w 3 -E 75 "$LOCK" sh -c \
+  # stderr is not passed on to it: a program that reads this script's output until it ends would
+  # otherwise wait for the watcher, which waits for this script.
+  coproc LOCK_WATCHER { exec 2>/dev/null; exec flock -w 3 -E 75 "$LOCK" sh -c \
     'echo held; exec >&-; while kill -0 "$1" 2>/dev/null; do sleep 1; done' sh "$$"; }
   read -r -u "${LOCK_WATCHER[0]}" answer || true
   [[ "$answer" == held ]] ||
@@ -214,9 +216,9 @@ playbook() { # <tags> [ansible-playbook arguments...]
     args+=(--become)
   fi
   if [[ "${HC_UPDATE_JOB:-}" == 1 ]]; then
-    # For the progress that HeatCut shows (tools/update_job.py).
+    # For the progress that HeatCut shows (tools/update_job.py). The list lacks "Gathering Facts".
     say "Steps: $(cd "$ROOT" && PYTHONWARNINGS=ignore "$VENV/bin/ansible-playbook" ansible/site.yml "${args[@]}" \
-      --list-tasks | grep -c '^      ')"
+      --list-tasks | grep -cE '^      |^  play #')"
   fi
   # Python warnings about the libraries inside Ansible are of no use here.
   (cd "$ROOT" && PYTHONWARNINGS=ignore "$VENV/bin/ansible-playbook" ansible/site.yml "${args[@]}" "$@")
