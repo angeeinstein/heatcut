@@ -16,6 +16,7 @@ from enum import Enum, auto
 from heatcut.axes import Axis, AxisPosition
 from heatcut.config import MachineConfig, load_machine_config
 from heatcut.limits import max_tower_offset
+from heatcut.simulator.cutting import Cutting
 from heatcut.simulator.errors import AlarmCode, CommandError, ErrorCode
 from heatcut.simulator.gcode import (
     CONTROLLER_LETTERS,
@@ -141,6 +142,8 @@ class Controller:
         self.config = config or load_machine_config()
         self.settings = settings or SimulatorSettings()
         self.mechanics = Mechanics(self.config, self.settings)
+        self.cutting = Cutting(self.config)
+        """Foam and wire, ground truth like the mechanics."""
         self.time = 0.0
         self.state = State.ALARM
         self.alarm: int = AlarmCode.HOMING_REQUIRED
@@ -556,7 +559,10 @@ class Controller:
         self._check_link(duration if link_time is None else link_time)
         self._check_wire()
         while duration > _EPS:
+            power = self.heater_power
             step = min(duration, self._advance_step(duration))
+            self.cutting.advance(step, self.mechanics.position, power, self.mechanics.wire_broken)
+            self.mechanics.set_bow_extension(self.cutting.bow_extension)
             duration -= step
             self.time += step
             self._check_wire()

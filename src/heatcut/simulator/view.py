@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from heatcut.axes import Axis, AxisPosition
+from heatcut.simulator.cutting import DEFAULT_MATERIAL, FoamBlock, Target
+from heatcut.simulator.foam_view import describe
 from heatcut.simulator.server import MAX_TIME_FACTOR, SimulatorServer
 
 _UPDATE_INTERVAL = 0.05
@@ -44,13 +46,29 @@ class SetFlag(BaseModel):
     value: bool
 
 
+class SetKerf(BaseModel):
+    action: Literal["kerf"]
+    value: float | None = Field(gt=0, le=50, allow_inf_nan=False)
+    """Slot width in mm for ideal cutting, or None for the wire physics."""
+
+
 class ClearTrace(BaseModel):
     action: Literal["clear_trace"]
 
 
 Action = Annotated[
-    SetTimeFactor | SetSwitch | LoseSteps | SetFlag | ClearTrace, Field(discriminator="action")
+    SetTimeFactor | SetSwitch | LoseSteps | SetFlag | SetKerf | ClearTrace,
+    Field(discriminator="action"),
 ]
+
+
+class PlaceFoam(FoamBlock):
+    material: str = DEFAULT_MATERIAL
+    """Unknown names use the default foam."""
+    target: Target | None = None
+    """Wanted outline on both foam faces, only for the comparison on the page."""
+
+
 _ACTION: TypeAdapter[Action] = TypeAdapter(Action)
 
 
@@ -68,6 +86,9 @@ def geometry(server: SimulatorServer) -> dict[str, Any]:
         "max_power": config.heater.max_power.value,
         "max_extension": config.wire.max_extension.value,
         "max_time_factor": MAX_TIME_FACTOR,
+        "materials": {
+            key: foam.name for key, foam in server.controller.cutting.materials.materials.items()
+        },
     }
 
 
@@ -75,6 +96,7 @@ def snapshot(server: SimulatorServer) -> dict[str, Any]:
     controller, mechanics = server.controller, server.controller.mechanics
     voltage, current = controller.heater_measurement()
     job = controller.job_progress
+    cutting = controller.cutting
     return {
         "time": round(controller.time, 2),
         "time_factor": server.time_factor,
@@ -96,6 +118,13 @@ def snapshot(server: SimulatorServer) -> dict[str, Any]:
         "job": job and {"line": job[0], "lines": job[1], "name": job[2]},
         "job_id": controller.job_count,
         "trace_id": server.trace_id,
+        "wire_temperature": round(cutting.wire_temperature),
+        "bow": [round(part, 3) for part in cutting.bow],
+        "slots": [round(kerf, 3) for kerf in cutting.local_kerfs],
+        "kerf": cutting.kerf,
+        "material": cutting.material,
+        "pushed_cold": cutting.pushed_cold,
+        "foam_changes": cutting.changes,
     }
 
 
@@ -112,8 +141,11 @@ def apply(server: SimulatorServer, action: Action) -> None:
         mechanics.lose_steps(action.axis, action.distance)
     elif isinstance(action, ClearTrace):
         server.clear_trace()
+    elif isinstance(action, SetKerf):
+        server.controller.cutting.kerf = action.value
     elif action.action == "wire_broken":
         mechanics.wire_broken = action.value
+        mechanics.overstretched = False
     elif action.action == "emergency_stop":
         server.controller.press_emergency_stop(action.value)
     else:
@@ -138,6 +170,19 @@ def create_app(server: SimulatorServer) -> FastAPI:
         points = [_coordinates(moves[0].start)] if moves else []
         points += [_coordinates(move.end) for move in moves]
         return {"job_id": controller.job_count, "points": points}
+
+    @app.get("/api/foam")
+    async def get_foam() -> dict[str, Any]:
+        return describe(server.controller.cutting)
+
+    @app.put("/api/foam", status_code=204)
+    async def put_foam(foam: PlaceFoam) -> None:
+        block = FoamBlock(x=foam.x, length=foam.length, height=foam.height, width=foam.width)
+        server.place_foam(block, foam.material, foam.target)
+
+    @app.delete("/api/foam", status_code=204)
+    async def delete_foam() -> None:
+        server.place_foam(None)
 
     @app.websocket("/ws")
     async def socket(websocket: WebSocket) -> None:

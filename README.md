@@ -54,7 +54,9 @@ uv run python -m heatcut.simulator
 Opens the machine connection on port 2323 and a 3D view on <http://127.0.0.1:2380>. The view shows
 what the virtual machine really does, and can cause faults such as lost steps or a broken wire.
 It has no machine controls: HeatCut moves the simulator through the same connection as a real
-machine. `--help` lists the options and their environment variables.
+machine. Put a foam block on its table to see the cut, the pieces that come free and, if a wanted shape is
+known, how far they are off. The wire physics behind it is
+[estimated and not calibrated](docs/WIRE_PHYSICS.md). `--help` lists the options and their environment variables.
 
 ## Run HeatCut
 
