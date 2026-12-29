@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 import shapely
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
@@ -18,6 +19,7 @@ from heatcut.limits import check_position
 from heatcut.slicer.contours import Array, Indices, RingPair, dense
 from heatcut.slicer.corners import Bows, Fits
 from heatcut.slicer.kerf import compensate, evened, kerf_at, least_heat, with_material_left
+from heatcut.slicer.lag import Lag, lead, retraced, trailing
 from heatcut.slicer.models import (
     Check,
     Cutting,
@@ -41,8 +43,15 @@ _HEAT_TOLERANCE_S = 0.05
 """The heat that went into the wire at any time may be off by this many seconds at full power."""
 _THIN_END = 0.5
 """The wire comes in from the back if the part is thinner there by this factor."""
+_APPROACH_STEPS = 2
+"""Steps of a route from outside the block to the first outline."""
+_MIN_MOVE_WITH_LAG_MM = 0.05
+"""Where outlines are shifted, tiny steps can point backwards. The holders must not follow them."""
 _BOW_WALL_MM = 1.0
 """Foam between a bow and the outside of the block."""
+
+
+Free = npt.NDArray[np.bool_]
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +70,8 @@ class _Timed:
     """mm/s on the ends of the part for each move."""
     heat: Array
     """Share of the wire power for each move, for thin places."""
+    free: Free
+    """Moves back through a slot that is there already."""
 
 
 def _simplified(path: Array, tolerance: float) -> Indices:
@@ -88,7 +99,12 @@ def _lengths(path: Array) -> Array:
 
 
 def _time(
-    config: MachineConfig, cutting: Cutting, route: Route, y: tuple[float, float], width: float
+    config: MachineConfig,
+    cutting: Cutting,
+    route: Route,
+    y: tuple[float, float],
+    width: float,
+    lag: Lag,
 ) -> _Timed:
     """Set the pace. `y` is where the ends of the part are, from the left foam face."""
 
@@ -111,22 +127,44 @@ def _time(
         np.column_stack([holders, clock * 0.02, heated * PATH_TOLERANCE_MM / _HEAT_TOLERANCE_S]),
         PATH_TOLERANCE_MM,
     )
-    durations = np.diff(clock[keep])
     long_enough = np.ones(len(keep), dtype=bool)
-    long_enough[1:] = np.max(np.abs(np.diff(holders[keep], axis=0)), axis=1) > _MIN_MOVE_MM
-    durations = np.diff(clock[keep][long_enough])
+    shortest = _MIN_MOVE_WITH_LAG_MM if lag.delay else _MIN_MOVE_MM
+    long_enough[1:] = np.max(np.abs(np.diff(holders[keep], axis=0)), axis=1) > shortest
     keep = keep[long_enough]
+    durations = np.diff(clock[keep])
+    heat = np.diff(heated[keep]) / durations
+    back = retraced(np.hstack([left, right]))
+    steps = [slice(a, b) for a, b in zip(keep, keep[1:], strict=False)]
+    free = np.array([bool(back[step].all()) for step in steps])
+
+    if lag.delay:
+        # The wire comes in hotter than it is later, so it trails less there, and running ahead
+        # towards the part would cut into it.
+        coming_in = np.array([step.stop <= _APPROACH_STEPS for step in steps])
+        found = lead(config, lag, (left[keep] + right[keep]) / 2, durations, free, coming_in)
+        heat = heat[found.index[1:] - 1]
+        keep, durations, free = keep[found.index], found.durations, found.free
+        # Never further out than the travel allows, unless the wire itself has to be there.
+        wire = holders[keep]
+        axes = [config.horizontal, config.vertical] * 2
+        low = np.array([axis.min_position.value for axis in axes])
+        high = np.array([axis.max_position.value for axis in axes])
+        ahead = wire + np.tile(found.ahead, 2)
+        shifted = np.clip(ahead, np.minimum(low, wire), np.maximum(high, wire))
+    else:
+        shifted = holders[keep]
     left, right = left[keep], right[keep]
     return _Timed(
         left,
         right,
         foam_left[keep],
         foam_right[keep],
-        holders[keep],
+        shifted,
         durations,
         _lengths(left) / durations,
         _lengths(right) / durations,
-        np.diff(heated[keep]) / durations,
+        heat,
+        free,
     )
 
 
@@ -147,19 +185,48 @@ def _longest_stop(timed: _Timed, speed: float) -> float:
     return longest
 
 
+def _ways(timed: _Timed, lag: Lag | None) -> Callable[[float], tuple[Array, Array, Array]]:
+    """The path of the wire between the left end of the part, 0, and the right one, 1."""
+    if lag is None or not lag.delay:
+        return lambda t: (
+            timed.left + (timed.right - timed.left) * t,
+            timed.durations,
+            timed.heat,
+        )
+    middle = (timed.holders[:, :2] + timed.holders[:, 2:]) / 2
+    ahead = middle - (timed.left + timed.right) / 2
+    where, clock, bow = trailing(lag, middle, timed.durations, timed.free)
+    heat = timed.heat[np.ceil(where[1:]).astype(int) - 1]
+    points = np.arange(len(middle))
+
+    def way(t: float) -> tuple[Array, Array, Array]:
+        straight = timed.left + (timed.right - timed.left) * t + ahead
+        path = np.column_stack([np.interp(where, points, straight[:, k]) for k in (0, 1)])
+        return path - bow * lag.share_at(t), np.diff(clock), heat
+
+    return way
+
+
 def expected_deviation(
-    rings: Sequence[RingPair], joints: Sequence[RingPair], timed: _Timed, cutting: Cutting
+    rings: Sequence[RingPair],
+    joints: Sequence[RingPair],
+    timed: _Timed,
+    cutting: Cutting,
+    lag: Lag | None = None,
 ) -> float:
     """Cut the shape on paper and measure how far the surface is from the target.
+
+    With `lag` the wire trails behind the holders, otherwise it is where it shall be.
 
     Inner corners cannot be sharper than the round gap of the wire, so what remains there is
     not counted.
     """
     worst = 0.0
+    ways = _ways(timed, lag)
     for t in (0.0, 0.5, 1.0):
-        path = timed.left + (timed.right - timed.left) * t
-        share = evened(_lengths(path), timed.durations * cutting.speed)
-        radius = np.maximum(kerf_at(cutting, share, timed.heat) / 2, 1e-3)
+        path, durations, heat = ways(t)
+        share = evened(_lengths(path), durations * cutting.speed)
+        radius = np.maximum(kerf_at(cutting, share, heat) / 2, 1e-3)
         lines = shapely.linestrings(np.stack([path[:-1], path[1:]], axis=1))
         gap = shapely.union_all(shapely.buffer(lines, radius, quad_segs=12))
         target = _region([ring.at(t) for ring in rings])
@@ -206,6 +273,8 @@ def _bow_fits(
     high = np.array([block.x + block.length - room, block.height - room])
     beyond = (config.wire.span.value - block.width) / 2
     travel = config.vertical
+    heat = least_heat(cutting, config.wire.diameter.value)
+    narrowest = float(kerf_at(cutting, np.ones(1), np.full(1, heat))[0])
 
     def fits(left: Array, right: Array) -> bool:
         way = RingPair(left, right)
@@ -218,7 +287,7 @@ def _bow_fits(
             if z.min() < travel.min_position.value or z.max() > travel.max_position.value:
                 return False
         return all(
-            part.distance(LineString(way.at(t))) > 0.45 * cutting.kerf
+            part.distance(LineString(way.at(t))) > 0.45 * narrowest
             for t, part in zip((0.0, 0.5, 1.0), parts, strict=True)
         )
 
@@ -444,7 +513,8 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         f"{'opening' if route.slits == 1 else 'openings'} through a thin cut in the part.",
         level="warning",
     )
-    timed = _time(config, cutting, route, y, width)
+    lag = Lag.of(config, cutting, width, panel.width)
+    timed = _time(config, cutting, route, y, width, lag)
     powers = _powers(cutting, timed)
 
     problems: dict[Axis | None, str] = {}
@@ -473,17 +543,30 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
 
     deviation: float | None = None
     if not any(c.id == "route" for c in checks):
-        deviation = expected_deviation(rings, [joint.cut for joint in route.joints], timed, cutting)
+        joints = [joint.cut for joint in route.joints]
+        deviation = expected_deviation(rings, joints, timed, cutting)
+        without_lag = deviation
+        if lag.delay and math.isfinite(deviation):
+            deviation = expected_deviation(rings, joints, timed, cutting, lag)
         if math.isinf(deviation):
             deviation = None
             checks.append(
                 Check(id="shape", level="error", text="Nothing would remain of the part.")
             )
         else:
+            trails = f"The wire trails up to {lag.delay * cutting.speed:.1f} mm behind"
+            check(
+                "lag",
+                deviation > max(MAX_DEVIATION_MM, without_lag + 0.1),
+                f"{trails}, and the towers can make up for only a part of it: details come out "
+                f"up to {deviation:.1f} mm off. Cutting slower or a narrower block helps.",
+                f"{trails}. The path of the towers makes up for it." if lag.delay else "",
+                level="warning",
+            )
             check(
                 "shape",
-                deviation > MAX_DEVIATION_MM,
-                f"Small details will be lost: the part differs by up to {deviation:.1f} mm "
+                without_lag > MAX_DEVIATION_MM,
+                f"Small details will be lost: the part differs by up to {without_lag:.1f} mm "
                 "from its shape.",
                 "The wire can follow the shape.",
                 level="warning",

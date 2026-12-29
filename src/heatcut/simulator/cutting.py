@@ -25,6 +25,7 @@ from shapely.geometry.base import BaseGeometry
 from heatcut.axes import Axis, AxisPosition
 from heatcut.config import MachineConfig
 from heatcut.kerf import AMBIENT_C, KerfModel, Materials, load_materials
+from heatcut.lag import bow_at, bow_in_block
 
 Point = tuple[float, float]
 """x and z in mm."""
@@ -283,8 +284,13 @@ class Cutting:
 
     @property
     def bow_extension(self) -> float:
-        """Extra wire length in mm for the bow, taken as a flat parabola."""
+        """Extra wire length in mm for the bow, taken as a flat parabola over the whole wire."""
         return 8 * math.hypot(*self.bow) ** 2 / (3 * self.config.wire.span.value)
+
+    @property
+    def _width(self) -> float:
+        """Foam along the wire. Beyond the holders it does not count."""
+        return min(self.block.width, self.config.wire.span.value) if self.block else 0.0
 
     # --- Time ---
 
@@ -366,8 +372,7 @@ class Cutting:
             self.pushed_cold = True
 
         for section, (start, end) in zip(self._sections, lines, strict=True):
-            fraction = section.y / span
-            share = 4 * fraction * (1 - fraction)
+            share = bow_at(span, self._width, abs(section.y - span / 2))
             before = section.wire or start
             wire = (end[0] - self.bow[0] * share, end[1] - self.bow[1] * share)
             section.wire = wire
@@ -406,7 +411,8 @@ class Cutting:
             rate = _FREE_RETURN
         else:
             stiffness = 8 * self.materials.wire.tension.value / self.config.wire.span.value**2
-            drag = self.materials.materials[self.material].drag.value * contact
+            foam = bow_in_block(self.config.wire.span.value, self._width)
+            drag = self.materials.materials[self.material].drag.value * contact * foam
             tension = stiffness * math.hypot(*pull)
             rate = min(_FREE_RETURN, free_speed * stiffness / (tension + drag))
         factor = 1 / (1 + rate * dt)

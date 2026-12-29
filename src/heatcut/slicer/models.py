@@ -113,6 +113,9 @@ class Cutting(_Model):
     kerf_exponent: Annotated[float, Field(ge=0, le=2)] = 0.78
     """How the gap widens where the wire is slower: kerf * (speed / local speed) ** exponent.
     The default is a fit to the uncalibrated wire physics of the simulator."""
+    lag: Annotated[float, Field(ge=0, le=50)] = 0
+    """How far the middle of the wire trails behind at this speed and power, in mm, with foam
+    along the whole wire. HeatCut converts it to the width of the block. 0 if it is not known."""
     power_follows_speed: Annotated[float, Field(ge=0, le=1)] = 0
     """Share of the power that is reduced along with the mean speed of the wire."""
     kerf_power_exponent: Annotated[float, Field(ge=0, le=5)] = 1.9

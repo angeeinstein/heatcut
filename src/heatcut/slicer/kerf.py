@@ -14,7 +14,7 @@ import numpy.typing as npt
 import shapely
 from shapely.geometry import LinearRing, Polygon
 
-from heatcut.slicer.contours import Array, Indices, RingPair, dense, signed_area
+from heatcut.slicer.contours import CORNER_ANGLE, Array, Indices, RingPair, dense, signed_area
 from heatcut.slicer.corners import BOW_POINTS, SHARP, Bows, Corner, fitting_bow
 from heatcut.slicer.models import Cutting
 from heatcut.slicer.thin import GentleHeat
@@ -179,7 +179,9 @@ def _shift(
                 direction = start + angle * part
                 size = d1 + (d2 - d1) * part
                 result[i] = ring[i] + size * np.array([math.cos(direction), math.sin(direction)])
-        elif abs(cross) < 0.02:
+        elif abs(cross) < 0.02 or abs(angle) < CORNER_ANGLE:
+            # Part of a smooth curve. Where the gap changes along it, the shifted edges would
+            # meet far away.
             mean = n1 + n2
             size = (d1 + d2) / 2 / max(math.cos(angle / 2), 0.05)
             result[run] = ring[run] + mean / max(math.hypot(*mean), 1e-9) * size
