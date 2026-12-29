@@ -157,3 +157,30 @@ with a rectangle, and the difference between its wanted and measured length corr
 
 An uploaded file is deleted with its last project, unless the history has a cut made from it,
 because "Cut again" must keep working.
+## 2026-12-29: STEP files are read with OpenCascade, then sliced as fine triangles
+
+`cadquery-ocp-novtk` is OpenCascade without the display parts, about 80 MB to download. Bodies
+are turned into triangles with 0.02 mm accuracy, and the slicer works on those. Cutting the exact
+surfaces with planes has many special cases, and the melted gap varies much more than 0.02 mm.
+
+## 2026-12-29: The slicer runs in a process of its own
+
+A damaged STEP file can crash OpenCascade, and slicing can take many seconds. Neither may
+disturb the process that watches over the hot wire.
+
+## 2026-12-29: What a straight wire can cut is measured, not guessed from the file
+
+The slicer compares cross-sections with the straight lines between both ends. Up to 0.2 mm of
+difference counts as straight. Parts with kinks are split there, and curved parts into several
+panels, each cut from a block of its own.
+
+## 2026-12-29: All outlines are cut in one go
+
+The wire cannot leave the foam in between. It goes from one outline to the nearest next one and
+returns through the same gap. A hole therefore leaves a thin cut in the part; the user is told.
+
+## 2026-12-29: The gap is wider where the wire is slower
+
+The slicer gets the gap at one speed from the material and widens it for the slower end of a
+tapered part: kerf * (speed / local speed) ^ 0.78. The exponent is a fit to the uncalibrated
+model in WIRE_PHYSICS.md. The slicer does not compensate the lag of the wire.

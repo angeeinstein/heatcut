@@ -41,25 +41,31 @@ def _length(vectors: Array) -> Array:
 def speed_shares(left: Array, right: Array, faster: Array) -> tuple[Array, Array]:
     """Speed on both ends for each step, as a share of the cutting speed, evened out."""
     a, b = _length(_steps(left)), _length(_steps(right))
+    return evened(a, faster), evened(b, faster)
+
+
+def evened(way: Array, faster: Array) -> Array:
+    """Share of the full speed for each step, averaged over a short distance.
+
+    `way` is how far one place on the wire moves in each step, `faster` how far the wire would
+    move at full speed. The path is taken as closed; at its ends that makes no difference.
+    """
     middle = np.cumsum(faster) - faster / 2
     total = float(np.sum(faster))
     if total < 1e-9:
-        return np.ones_like(a), np.ones_like(b)
+        return np.ones_like(way)
     # Sums over a window around each step, on the closed path.
     ends = np.concatenate([[0.0], np.cumsum(faster)])
     window = min(_SPEED_WINDOW_MM, total / 2)
 
-    def average(values: Array) -> Array:
-        sums = np.concatenate([[0.0], np.cumsum(values)])
-        whole = sums[-1]
+    sums = np.concatenate([[0.0], np.cumsum(way)])
 
-        def upto(where: Array) -> Array:
-            turns = np.floor(where / total)
-            return np.asarray(np.interp(where - turns * total, ends, sums) + turns * whole)
+    def upto(where: Array) -> Array:
+        turns = np.floor(where / total)
+        return np.asarray(np.interp(where - turns * total, ends, sums) + turns * sums[-1])
 
-        return (upto(middle + window / 2) - upto(middle - window / 2)) / window
-
-    return np.clip(average(a), 0, 1), np.clip(average(b), 0, 1)
+    average = (upto(middle + window / 2) - upto(middle - window / 2)) / window
+    return np.asarray(np.clip(average, 0, 1))
 
 
 def _runs(ring: Array) -> list[list[int]]:

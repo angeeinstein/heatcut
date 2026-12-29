@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
+from shapely.geometry import LinearRing
 
 from heatcut.jobs import Circle, JobError, Rectangle, naca4
 from heatcut.slicer.contours import Array, RingPair, nested, signed_area, without_repeats
@@ -38,7 +40,8 @@ def parse_airfoil(text: str) -> AirfoilPoints:
         above, below = round(points[0][0]), round(points[0][1])
         if len(points) != above + below + 1:
             raise JobError("This airfoil file is not complete.")
-        points = points[above:0:-1] + points[above + 1 :]
+        top, bottom = points[above:0:-1], points[above + 1 :]
+        points = top + (bottom[1:] if bottom[0] == top[-1] else bottom)  # the nose is in both
     if len(points) < 6:
         raise JobError("No airfoil coordinates were found in this file.")
     if max(abs(x) for x, _ in points) > 2:
@@ -108,6 +111,11 @@ def flat_outline(shape: Outline | Rectangle | Circle) -> list[RingPair]:
         rings = [without_repeats(np.array(ring)) for ring in shape.rings]
         if any(len(ring) < 3 or abs(signed_area(ring)) < 1e-6 for ring in rings):
             raise JobError("Every outline must enclose an area.")
+        lines = [LinearRing(ring) for ring in rings]
+        if not all(line.is_simple for line in lines) or any(
+            a.intersects(b) for a, b in itertools.combinations(lines, 2)
+        ):
+            raise JobError("The outlines must not cross or touch themselves or each other.")
     return [RingPair(ring, ring, hole) for ring, hole in nested(rings)]
 
 

@@ -37,21 +37,25 @@ class Route:
     right: Array
     slits: int
     """Holes that are reached by a cut through the finished part."""
+    joints: tuple[RingPair, ...] = ()
+    """The cuts between outlines, as pairs of end points."""
 
 
 def _some(n: int) -> Indices:
     return np.unique(np.linspace(0, n - 1, min(n, _CANDIDATES)).astype(int))
 
 
+def _sides(a: RingPair, b: RingPair) -> tuple[tuple[Array, Array], tuple[Array, Array]]:
+    return (a.left, b.left), (a.right, b.right)
+
+
 def _connections(a: RingPair, b: RingPair) -> list[tuple[float, int, int]]:
-    """The shortest connections between two outlines, judged by the worse end."""
+    """The best connections between two outlines: short, and alike at both ends."""
     at_a, at_b = _some(len(a.left)), _some(len(b.left))
-    distance = np.maximum(
-        *(
-            np.hypot(*np.moveaxis(p[at_a][:, None, :] - q[at_b][None, :, :], 2, 0))
-            for p, q in ((a.left, b.left), (a.right, b.right))
-        )
-    )
+    ways = [q[at_b][None, :, :] - p[at_a][:, None, :] for p, q in _sides(a, b)]
+    lengths = [np.linalg.norm(way, axis=2) for way in ways]
+    # If the ends go different ways, the middle of the wire hardly moves and melts a wide hole.
+    distance = np.maximum(*lengths) + np.linalg.norm(ways[0] - ways[1], axis=2)
     # One option for each point on b, so that there are alternatives in different places.
     rows = np.argmin(distance, axis=0)
     options = [
@@ -83,6 +87,7 @@ def plan_route(rings: Sequence[RingPair]) -> Route:
 
     root = _Node(first, int(np.argmin(rings[first].at(0.5)[:, 0])))
     placed = {first: root}
+    joints: list[RingPair] = []
     options = {
         i: [(d, first, a, b) for d, a, b in _connections(rings[first], rings[i])]
         for i in range(len(rings))
@@ -104,6 +109,8 @@ def plan_route(rings: Sequence[RingPair]) -> Route:
         _, i, parent, a, b = found
         placed[i] = _Node(i, b)
         placed[parent].children.append((a, placed[i]))
+        ends = [np.stack([p[a], q[b]]) for p, q in _sides(rings[parent], rings[i])]
+        joints.append(RingPair(ends[0], ends[1]))
         del options[i]
         for j in options:
             options[j] += [(d, i, p, q) for d, p, q in _connections(rings[i], rings[j])]
@@ -127,4 +134,4 @@ def plan_route(rings: Sequence[RingPair]) -> Route:
                     right.append(ring.right[i])
 
     walk(root)
-    return Route(np.array(left), np.array(right), sum(ring.hole for ring in rings))
+    return Route(np.array(left), np.array(right), sum(ring.hole for ring in rings), tuple(joints))
