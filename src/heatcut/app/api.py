@@ -23,6 +23,7 @@ from heatcut.app.core import Core, MachineValueError
 from heatcut.app.gcode import GcodeError, Reader, read_lines
 from heatcut.app.library import Id, Material, Project, QuickAction, Target
 from heatcut.app.settings import Connection
+from heatcut.app.updates import LogPart, UpdateCheck, Updater
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
 from heatcut.config import iter_params
@@ -133,11 +134,19 @@ def state_message(core: Core) -> dict[str, Any]:
         ),
         "offline_reason": None if status else controller.offline_reason,
         "target": core.settings.current.connection.target,
-        "update": core.updater.status().model_dump() if core.updater.available else None,
+        "update": _update_message(core.updater) if core.updater.available else None,
         "events": [
             {"id": e.id, "time": e.time, "level": e.level, "text": e.text}
             for e in controller.events
         ],
+    }
+
+
+def _update_message(updater: Updater) -> dict[str, Any]:
+    return {
+        **updater.status().model_dump(),
+        "installed": updater.installed.model_dump(),
+        "check": updater.check().model_dump(exclude={"commits"}),
     }
 
 
@@ -181,6 +190,20 @@ def _routes(core: Core) -> APIRouter:
     @router.post("/update")
     async def update() -> Response:
         return await done(core.request_update())
+
+    @router.post("/update/check")
+    async def check_for_update() -> Response:
+        return await done(core.request_update_check())
+
+    @router.get("/update/check")
+    async def update_check() -> UpdateCheck:
+        return core.updater.check()
+
+    @router.get("/update/log")
+    async def update_log(
+        run: float | None = None, offset: Annotated[int, Field(ge=0)] = 0
+    ) -> LogPart:
+        return core.updater.log(run, offset)
 
     @router.get("/machine")
     async def machine() -> dict[str, Any]:

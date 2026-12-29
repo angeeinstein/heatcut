@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from heatcut.app.api import create_app
 from heatcut.app.core import Core
 from heatcut.app.simulator import SimulatorProcess
+from heatcut.app.updates import Installed
 from heatcut.config import MachineConfig, load_machine_config
 from heatcut.jobs import naca4
 
@@ -47,7 +49,9 @@ def core(
         view_port=unused_tcp_port_factory(),
         command=(sys.executable, "-c", FAKE, str(Path(__file__).parent)),
     )
-    return Core(machine, tmp_path / "data", simulator, tmp_path / "status.json")
+    return Core(
+        machine, tmp_path / "data", simulator, tmp_path / "status.json", Installed(commit="a1")
+    )
 
 
 @pytest.fixture
@@ -115,6 +119,45 @@ def test_update_request_blocks_the_machine_until_it_is_finished(
     assert client.post("/api/home").status_code == 409
     status.write_text('{"state": "done", "message": "Up to date.", "finished_at": 5}')
     assert client.post("/api/job/start", json=JOB).status_code == 204
+
+
+def test_check_for_updates(core: Core, client: TestClient, tmp_path: Path) -> None:
+    wait(client, connected=True)
+    assert client.post("/api/job/start", json=JOB).status_code == 204
+    wait(client, job_active=True)
+    assert client.post("/api/update/check").status_code == 204  # allowed during a cut
+    request = tmp_path / "data" / "update" / "check"
+    assert request.exists()
+    assert client.get("/api/update/check").json()["state"] == "requested"
+    request.unlink()
+    commit = {"commit": "b2", "date": "2026-12-29T12:00:00+01:00", "subject": "Something new"}
+    result = {"state": "done", "installed": "a1", "checked_at": 5, "count": 1, "commits": [commit]}
+    file = tmp_path / "check.json"
+    file.write_text(json.dumps(result))
+    assert client.get("/api/update/check").json()["commits"] == [commit]
+    with client.websocket_connect("/api/ws") as socket:
+        update = socket.receive_json()["update"]
+    assert update["installed"]["commit"] == "a1"
+    assert update["check"]["count"] == 1 and "commits" not in update["check"]
+    # A check from before the last update says nothing about this version.
+    file.write_text(json.dumps({**result, "installed": "a0"}))
+    assert client.get("/api/update/check").json()["state"] == "idle"
+
+
+def test_update_log_is_read_in_parts(core: Core, client: TestClient, tmp_path: Path) -> None:
+    def part(**query: float) -> dict[str, Any]:
+        reply: dict[str, Any] = client.get("/api/update/log", params=query).json()
+        return reply
+
+    assert part() == {"run": None, "offset": 0, "text": ""}
+    (tmp_path / "status.json").write_text('{"state": "running", "started_at": 1.5}')
+    log = tmp_path / "log.txt"
+    log.write_text("Grüße\nhalf a li")
+    first = part()
+    assert first == {"run": 1.5, "offset": 8, "text": "Grüße\n"}
+    log.write_text("Grüße\nhalf a line\n")
+    assert part(run=1.5, offset=8)["text"] == "half a line\n"
+    assert part(run=1.0, offset=8)["text"] == "Grüße\nhalf a line\n"  # another update
 
 
 def test_projects_history_and_progress(core: Core, client: TestClient) -> None:

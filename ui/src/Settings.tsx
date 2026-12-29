@@ -5,8 +5,9 @@ import {
 } from '@mdi/js';
 import { ActionDialog } from './ActionDialog';
 import type { Connection, Param, QuickAction } from './api';
-import { get, post, put, remove } from './api';
+import { get, put, remove } from './api';
 import { Confirm, Icon, Seg, toNumber } from './parts';
+import { Software } from './Software';
 import { go, run, setTheme, showError, useStore } from './store';
 
 const HOMING = /\.hom(e|ing)_/;
@@ -176,27 +177,6 @@ function Actions() {
           onYes={() => run(() => remove(`/actions/${deleting.id}`))} onClose={() => setDeleting(null)}
         />
       )}
-    </>
-  );
-}
-
-function Software() {
-  const update = useStore((s) => s.live?.update);
-  const [version, setVersion] = useState('');
-  useEffect(() => { get<{ version: string }>('/health').then((health) => setVersion(health.version), () => undefined); }, []);
-  const updating = update?.state === 'requested' || update?.state === 'running';
-  return (
-    <>
-      <div className="sr"><span style={{ flex: 1 }}>Version</span><span className="mut n">{version}</span></div>
-      {update ? (
-        <div className="sr">
-          <span style={{ flex: 1, minWidth: 180 }}>
-            Get the newest version<br />
-            <span className={update.state === 'failed' ? 'er small' : 'mut small'}>{update.message || 'HeatCut restarts, so do this while the machine stands still.'}</span>
-          </span>
-          <button className="btn pri" disabled={updating} onClick={() => run(() => post('/update'))}>{updating ? 'Updating…' : 'Update HeatCut'}</button>
-        </div>
-      ) : <div className="sr mut">Updates from here work only where HeatCut was installed with its installer.</div>}
     </>
   );
 }

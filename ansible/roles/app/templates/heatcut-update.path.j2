@@ -1,10 +1,11 @@
 # Managed by HeatCut (ansible/roles/app): starts heatcut-update.service when HeatCut, which has
-# no root rights, asks for an update by creating this file.
+# no root rights, asks for an update, or for a check, by creating one of these files.
 [Unit]
 Description=HeatCut update requests
 
 [Path]
 PathExists=/var/lib/heatcut/update/request
+PathExists=/var/lib/heatcut/update/check
 
 [Install]
 WantedBy=multi-user.target

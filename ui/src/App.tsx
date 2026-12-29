@@ -81,9 +81,10 @@ export function App() {
 function Banner() {
   const online = useStore((s) => s.online);
   const live = useStore((s) => s.live);
+  const updating = useStore((s) => s.update?.state === 'running');
   const machine = live?.machine;
   if (!online) {
-    return <div className="banner crit"><span>No connection to HeatCut. Nothing on this screen is live, and STOP does not work.</span></div>;
+    return <div className="banner crit"><span>{updating ? 'HeatCut is restarting for the update.' : 'No connection to HeatCut.'} Nothing on this screen is live, and STOP does not work.</span></div>;
   }
   if (!machine) {
     return <div className="banner crit"><span>The machine is not connected. {live?.offline_reason}</span></div>;

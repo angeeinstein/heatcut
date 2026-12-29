@@ -17,7 +17,7 @@ from heatcut.app.controller import ActiveJob, MachineController, Result
 from heatcut.app.library import CutRecord, LibraryStore, new_id
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
-from heatcut.app.updates import Updater
+from heatcut.app.updates import Installed, Updater
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
 from heatcut.config import MachineConfig, iter_params, with_values
@@ -49,6 +49,7 @@ class Core:
         data_folder: Path,
         simulator: SimulatorProcess,
         update_status_file: Path | None = None,
+        installed: Installed | None = None,
     ) -> None:
         """`config` holds the machine values without the changes made by the user."""
         self._default_config = config
@@ -66,7 +67,7 @@ class Core:
         self._restart_simulator = False
         self.settings = SettingsStore(data_folder)
         self.simulator = simulator
-        self.updater = Updater(data_folder, update_status_file)
+        self.updater = Updater(data_folder, update_status_file, installed or Installed())
         self.controller = MachineController(
             self._connect,
             self.config,
@@ -300,3 +301,11 @@ class Core:
         if self.updater.in_progress:
             raise CommandRejected("An update is already running.")
         self.updater.request()
+
+    async def request_update_check(self) -> None:
+        """Only looks, so it is allowed during a cut."""
+        if not self.updater.available:
+            raise CommandRejected("This copy was not installed with the installer.")
+        if self.updater.in_progress:
+            raise CommandRejected("An update is running.")
+        self.updater.request_check()

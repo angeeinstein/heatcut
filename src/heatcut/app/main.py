@@ -11,6 +11,7 @@ import uvicorn
 from heatcut.app.api import create_app
 from heatcut.app.core import Core, machine_values_path
 from heatcut.app.simulator import SimulatorProcess
+from heatcut.app.updates import Installed
 from heatcut.config import load_machine_config
 
 
@@ -38,6 +39,11 @@ def main() -> None:
             view_host=host, machine_values=machine_values_path(data_folder).absolute()
         ),
         update_status_file=_path("HEATCUT_UPDATE_STATUS"),
+        installed=Installed(
+            commit=os.environ.get("HEATCUT_COMMIT", ""),
+            date=os.environ.get("HEATCUT_COMMIT_DATE", ""),
+            branch=os.environ.get("HEATCUT_BRANCH", ""),
+        ),
     )
     app = create_app(core, ui)
     logging.info("HeatCut runs at http://%s:%d", "localhost" if host == "0.0.0.0" else host, port)
