@@ -12,10 +12,11 @@ import logging
 import math
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from heatcut.app.gcode import Command, GcodeError, Heat, Home, MoveTo, Reader, Wait
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import (
     BackendError,
@@ -24,10 +25,12 @@ from heatcut.backend import (
     MachineBackend,
     MachineState,
     MachineStatus,
+    Overrides,
 )
 from heatcut.config import MachineConfig
 from heatcut.jobs import Job, blocked_approach, build_program, max_wire_power
 from heatcut.jogging import allowed_fraction, allowed_speed, longest_holder_move
+from heatcut.limits import check_position
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +40,11 @@ CONNECT_TIMEOUT_S = 20.0
 """Includes starting the simulator."""
 HOLD_LEASE_S = 0.5
 """A held jog button must be confirmed this often, or the motion stops."""
+OVERRIDE_RANGE = (50, 150)
+"""Percent of the speed and power of the running job."""
 _STILL_MM = 0.01
+_SETTLE_S = 2.0
+"""An action gives up if the machine stands still elsewhere for this long."""
 
 JOB_STATES = frozenset(
     {MachineState.RUNNING, MachineState.PAUSING, MachineState.PAUSED, MachineState.RESUMING}
@@ -63,6 +70,34 @@ class Event:
     text: str
 
 
+@dataclass(slots=True)
+class ActiveJob:
+    job: Job
+    project: str | None
+    started: float
+    """Seconds since the epoch."""
+    wanted: Overrides = Overrides()
+    cutting_time: float = 0.0
+    """Seconds spent cutting, without pauses."""
+    time_done: float = 0.0
+    """Seconds of the planned cutting time that are done."""
+    seen: float | None = None
+    cancelled: bool = False
+
+    @property
+    def fraction(self) -> float:
+        total = sum(cut.duration for cut in self.job.cuts)
+        return min(1.0, self.time_done / total) if total else 1.0
+
+    @property
+    def remaining(self) -> float:
+        total = sum(cut.duration for cut in self.job.cuts)
+        return max(0.0, total - self.time_done) * 100 / self.wanted.speed
+
+
+Result = Literal["finished", "cancelled", "stopped"]
+
+
 class MachineController:
     """One instance per machine. `run` must be active for anything to work."""
 
@@ -72,6 +107,7 @@ class MachineController:
         config: MachineConfig,
         *,
         locked: Callable[[], str | None] = lambda: None,
+        job_ended: Callable[[ActiveJob, Result], None] = lambda job, result: None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`connect` returns a connected backend; it is called again after every loss.
@@ -83,10 +119,16 @@ class MachineController:
         """Last reported status, or None while the machine cannot be reached."""
         self.job: Job | None = None
         """The job that was started last."""
+        self.active: ActiveJob | None = None
+        """The job that is being cut."""
+        self.action: str | None = None
+        """Name of the quick action that is running."""
         self.offline_reason = "Connecting."
         self.events: deque[Event] = deque(maxlen=100)
         self._connect = connect
         self._locked = locked
+        self._job_ended = job_ended
+        self._action_task: asyncio.Task[None] | None = None
         self._connected_backend: MachineBackend | None = None
         self._switch = asyncio.Event()
         self._clock = clock
@@ -104,7 +146,9 @@ class MachineController:
     @property
     def busy(self) -> bool:
         """True while a restart of the application would interrupt something."""
-        return self.status is not None and self.status.state not in _RESTING_STATES
+        return self.status is not None and (
+            self.status.state not in _RESTING_STATES or self.action is not None
+        )
 
     @property
     def _backend(self) -> MachineBackend:
@@ -157,6 +201,7 @@ class MachineController:
             self._offline_reported = False
             self._event("info", "Connected to the machine.")
         old = before.state if before else None
+        self._follow_job(old, status)
         if status.state == old:
             return
         if status.state is MachineState.ALARM:
@@ -165,11 +210,44 @@ class MachineController:
             self._event("error", "Emergency stop.")
         elif old is MachineState.HOMING and status.state is MachineState.IDLE:
             self._event("info", "Homing finished.")
-        elif old in JOB_STATES and status.state is MachineState.IDLE:
-            self._event("info", "The job has ended.")
+
+    def _follow_job(self, old: MachineState | None, status: MachineStatus) -> None:
+        active = self.active
+        if active is None:
+            return
+        if status.state not in JOB_STATES:
+            if old in JOB_STATES:
+                finished = status.state is MachineState.IDLE and not active.cancelled
+                self._end_job("finished" if finished else self._reason_to_end(active))
+            return
+        now = self._clock()
+        if status.state is MachineState.RUNNING:
+            if active.seen is not None:
+                active.cutting_time += now - active.seen
+            active.seen = now
+            if status.program:
+                done = active.job.time_cut(status.program.line, status.position)
+                active.time_done = max(active.time_done, done)
+        else:
+            active.seen = None
+
+    @staticmethod
+    def _reason_to_end(active: ActiveJob) -> Result:
+        return "cancelled" if active.cancelled else "stopped"
+
+    def _end_job(self, result: Result) -> None:
+        active, self.active = self.active, None
+        if active is None:
+            return
+        if result == "finished":
+            active.time_done = sum(cut.duration for cut in active.job.cuts)
+            self._event("info", f"Finished: {active.job.spec.name}")
+        self._job_ended(active, result)
 
     async def _apply_rules(self, status: MachineStatus) -> None:
         now = self._clock()
+        if self.active and status.overrides and status.overrides != self.active.wanted:
+            await self._backend.change_overrides(status.overrides, self.active.wanted)
         if self._hold and now > self._hold[1]:
             self._hold = None
             await self._backend.stop_jog()
@@ -205,6 +283,9 @@ class MachineController:
     async def _disconnect(self) -> None:
         backend, self._connected_backend = self._connected_backend, None
         status, self.status = self.status, None
+        self._stop_action()
+        if self.active:
+            self._end_job(self._reason_to_end(self.active))
         if backend is None:
             return
         with contextlib.suppress(BackendError, OSError, TimeoutError):
@@ -238,6 +319,8 @@ class MachineController:
     def _require_unlocked(self) -> None:
         if reason := self._locked():
             raise CommandRejected(reason)
+        if self.action is not None and asyncio.current_task() is not self._action_task:
+            raise CommandRejected(f"“{self.action}” is running. Stop it first.")
 
     async def home(self) -> None:
         async with self._command():
@@ -295,6 +378,109 @@ class MachineController:
         move = {axis: value * fraction for axis, value in distance.items() if value}
         await self._backend.jog(move, allowed_speed(self.config, move, speed))
 
+    async def move_to(
+        self, target: Mapping[Axis, float], speed: float | None, *, relative: bool = False
+    ) -> AxisPosition:
+        """Move to a position. Unlike a jog it is refused, not shortened, at a limit."""
+        async with self._command():
+            self._require_unlocked()
+            here = self._require(MachineState.IDLE, action="Moving").position
+            goal = {a: here[a] for a in Axis}
+            for axis, value in target.items():
+                goal[axis] = value + (here[axis] if relative else 0)
+            end = AxisPosition(**goal)
+            if violations := check_position(self.config, end):
+                raise CommandRejected(f"Not moved: {violations[0].message}.")
+            move = {axis: end[axis] - here[axis] for axis in Axis}
+            if longest_holder_move(move) < _STILL_MM:
+                return end
+            fastest = sum(self.config.axis(a).max_speed.value for a in Axis)
+            limited = allowed_speed(self.config, move, speed or fastest)
+            await self._backend.jog({a: v for a, v in move.items() if v}, limited)
+            return end
+
+    # G-code typed by the user
+
+    async def run_line(self, line: str, reader: Reader) -> str:
+        """Run one line from the console and return what to answer."""
+        command = reader.read(line)
+        if command is None:
+            return "ok, relative positions" if reader.relative else "ok"
+        if isinstance(command, Wait):
+            raise GcodeError("G4 is only useful in a quick action.")
+        await self._run_command(command)
+        return "ok"
+
+    async def _run_command(self, command: Command) -> AxisPosition | None:
+        if isinstance(command, MoveTo):
+            return await self.move_to(command.axes, command.speed, relative=command.relative)
+        if isinstance(command, Heat):
+            await self.set_heater_power(command.power)
+        elif isinstance(command, Home):
+            await self.home()
+        else:
+            await asyncio.sleep(command.seconds)
+        return None
+
+    def start_action(self, name: str, commands: Sequence[Command]) -> None:
+        self._require_unlocked()
+        first_homes = isinstance(commands[0], Home)
+        allowed = [MachineState.IDLE, *([MachineState.NOT_HOMED] if first_homes else [])]
+        self._require(*allowed, action="Starting an action")
+        self.action = name
+        self._action_task = asyncio.create_task(self._run_action(name, commands))
+
+    async def _run_action(self, name: str, commands: Sequence[Command]) -> None:
+        try:
+            for command in commands:
+                goal = await self._run_command(command)
+                if isinstance(command, (MoveTo, Home)):
+                    await self._wait_until_still(goal)
+        except (BackendError, OSError, TimeoutError) as error:
+            self._event("warning", f"{name} stopped. {error}")
+            await self._heater_off()
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if self._action_task is asyncio.current_task():
+                self.action = None
+                self._action_task = None
+
+    async def _wait_until_still(self, goal: AxisPosition | None) -> None:
+        """Wait for the end of a move to `goal`, or of homing if there is none."""
+        still_since = self._clock()
+        while True:
+            await asyncio.sleep(POLL_INTERVAL_S)
+            if self.status is None:
+                raise ConnectionLost("The connection was lost.")
+            state = self.status.state
+            if state in (MachineState.JOGGING, MachineState.HOMING):
+                still_since = self._clock()
+                continue
+            waited = self._clock() - still_since
+            if goal is None:
+                # The state may still be the one from before homing was accepted.
+                if state is MachineState.IDLE and waited > 3 * POLL_INTERVAL_S:
+                    return
+            elif state is MachineState.IDLE:
+                if not self._moved(goal, self.status.position):
+                    return
+            else:
+                raise CommandRejected("The machine was stopped.")
+            if waited > _SETTLE_S:
+                raise CommandRejected("The machine did not finish the move.")
+
+    def _stop_action(self) -> bool:
+        task, self._action_task, self.action = self._action_task, None, None
+        if task:
+            task.cancel()
+        return task is not None
+
+    async def _heater_off(self) -> None:
+        with contextlib.suppress(BackendError, OSError, TimeoutError):
+            if self.status and self.status.heater.commanded_power > 0:
+                await self._backend.set_heater_power(0)
+
     async def set_heater_power(self, power: float) -> None:
         if power <= 0:
             if self.status is None:
@@ -304,13 +490,14 @@ class MachineController:
             await self._backend.set_heater_power(0)
             return
         async with self._command():
+            self._require_unlocked()
             self._require(MachineState.IDLE, action="Heating the wire by hand")
             limit = max_wire_power(self.config)
             if power > limit:
                 raise CommandRejected(f"The wire supply allows up to {limit:.0f} W.")
             await self._backend.set_heater_power(power)
 
-    async def start_job(self, job: Job) -> None:
+    async def start_job(self, job: Job, project: str | None = None) -> None:
         """Check the job against the current position, transfer it and start it."""
         async with self._command():
             self._require_unlocked()
@@ -323,6 +510,7 @@ class MachineController:
                 raise CommandRejected("The start was cancelled.")
             await self._backend.start()
             self.job = job
+            self.active = ActiveJob(job, project, time.time())
             self._event("info", f"Job started: {job.spec.name}")
 
     async def pause(self) -> None:
@@ -334,9 +522,34 @@ class MachineController:
             self._require(MachineState.PAUSED, action="Continuing")
             await self._backend.resume()
 
+    def adjust(self, speed: int, power: int) -> None:
+        """Change speed and power of the running job, in percent of what it says."""
+        self._require(*JOB_STATES, action="Adjusting")
+        if self.active is None:
+            raise CommandRejected("This job was not started here.")
+        low, high = OVERRIDE_RANGE
+        self.active.wanted = Overrides(
+            speed=min(high, max(low, speed)), power=min(high, max(low, power))
+        )
+
     async def cancel(self) -> None:
+        """End whatever is moving, without losing the position (except during homing)."""
         self._stop_count += 1
-        self._require(*JOB_STATES, MachineState.HOMING, action="Cancelling")
+        stopped = self._stop_action()
+        status = self._require(
+            *JOB_STATES,
+            MachineState.HOMING,
+            MachineState.JOGGING,
+            *([MachineState.IDLE] if stopped else []),
+            action="Stopping",
+        )
+        if status.state not in JOB_STATES and status.state is not MachineState.HOMING:
+            self._hold = None
+            await self._backend.stop_jog()
+            await self._heater_off()
+            return
+        if self.active:
+            self.active.cancelled = True
         await self._backend.cancel()
         self._event("warning", "Cancelled.")
 
@@ -344,6 +557,7 @@ class MachineController:
         """Always sent, whatever state we believe the machine is in."""
         self._stop_count += 1
         self._hold = None
+        self._stop_action()
         await self._backend.emergency_stop()
 
     async def reset(self) -> None:

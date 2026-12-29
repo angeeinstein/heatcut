@@ -68,6 +68,14 @@ class ProgramProgress:
 
 
 @dataclass(frozen=True, slots=True)
+class Overrides:
+    """Changes to the running job, in percent of what it says."""
+
+    speed: int = 100
+    power: int = 100
+
+
+@dataclass(frozen=True, slots=True)
 class MachineStatus:
     state: MachineState
     position: AxisPosition
@@ -77,6 +85,8 @@ class MachineStatus:
     """True where the switch is triggered."""
     heater: HeaterStatus
     program: ProgramProgress | None = None
+    overrides: Overrides | None = None
+    """Only while a job is active."""
     message: str | None = None
     """Reason for an alarm or emergency stop."""
 
@@ -144,6 +154,10 @@ class MachineBackend(ABC):
     @abstractmethod
     async def resume(self) -> None:
         """Reheat for `heater.reheat_time`, then continue on the same path."""
+
+    @abstractmethod
+    async def change_overrides(self, now: Overrides, wanted: Overrides) -> None:
+        """Change speed and power of the running job. `now` is what `status` reported last."""
 
     @abstractmethod
     async def cancel(self) -> None:

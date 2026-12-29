@@ -1,0 +1,71 @@
+import { useEffect, useState } from 'react';
+import type { Job, JobSpec } from './api';
+import { post } from './api';
+import { Dialog, duration } from './parts';
+import { go, run, useStore } from './store';
+
+export interface Cut { spec: JobSpec; project: string | null }
+
+/** Last question before the towers move and the wire gets hot. */
+export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => void }) {
+  const state = useStore((s) => s.live?.machine?.state);
+  const action = useStore((s) => s.live?.action ?? null);
+  const position = useStore((s) => JSON.stringify(s.live?.machine?.position));
+  const [job, setJob] = useState<Job | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [placed, setPlaced] = useState(false);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    Promise.all([post<Job>('/job/preview', spec), post<{ blocked: string | null }>('/job/ready', spec)]).then(
+      ([preview, { blocked }]) => {
+        if (!current) return;
+        setJob(preview);
+        setProblem(blocked);
+      },
+      (error: Error) => current && setProblem(error.message),
+    );
+    return () => { current = false; };
+  }, [spec, state, position]);
+
+  const { block } = spec;
+  const wait = action !== null ? `Wait until “${action}” has ended.` : reasonNotReady(state);
+  const start = async () => {
+    setStarting(true);
+    const query = project ? `?project=${project}` : '';
+    if (await run(() => post(`/job/start${query}`, spec))) {
+      onClose();
+      go('dashboard');
+    } else setStarting(false);
+  };
+  return (
+    <Dialog title={`Cut ${spec.name}`} onClose={onClose}>
+      <p>
+        Place the block on the table from x = {block.x} to {block.x + block.length} mm, centred between the towers.
+        It must be {block.width} mm wide and {block.height} mm high. The towers will move, and the wire gets hot.
+      </p>
+      <p className="mut n">{spec.speed} mm/s at {spec.power} W{job && `, about ${duration(job.cutting_time)}`}</p>
+      {(problem ?? wait) && <p className="er" role="alert">{problem ?? wait}</p>}
+      <label className="row" style={{ minHeight: 40, cursor: 'pointer' }}>
+        <input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />
+        The block is in place and the table is clear
+      </label>
+      <div className="row">
+        <span className="sp" />
+        <button className="btn txt" onClick={onClose}>Back</button>
+        <button className="btn pri" disabled={!placed || !job || !!problem || !!wait || starting} onClick={start}>
+          {starting ? 'Starting…' : 'Start cut'}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+export const reasonNotReady = (state: string | undefined) =>
+  state === 'idle' ? null
+  : state === undefined ? 'The machine is not connected.'
+  : state === 'not_homed' ? 'Home the machine first.'
+  : state === 'homing' || state === 'jogging' ? 'Wait until the machine stands still.'
+  : state === 'alarm' || state === 'emergency_stop' ? 'Reset the machine first.'
+  : 'A cut is running.';

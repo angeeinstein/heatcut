@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +22,9 @@ class SimulatorProcess:
         view_host: str = "127.0.0.1",
         view_port: int = 2380,
         command: Sequence[str] = (sys.executable, "-m", "heatcut.simulator"),
+        machine_values: Path | None = None,
     ) -> None:
+        """`machine_values` is the file with the values changed by the user."""
         self.host = host
         self.port = port
         self.view_port = view_port
@@ -31,6 +34,8 @@ class SimulatorProcess:
             "HEATCUT_SIM_VIEW_HOST": view_host,
             "HEATCUT_SIM_VIEW_PORT": str(view_port),
         }
+        if machine_values:
+            self._environment["HEATCUT_MACHINE_VALUES"] = str(machine_values)
         self._command = command
         self._process: asyncio.subprocess.Process | None = None
 

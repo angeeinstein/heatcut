@@ -15,7 +15,7 @@ function label(text: string, color: THREE.Color): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
   const context = canvas.getContext('2d')!;
-  context.font = '600 44px Barlow, sans-serif';
+  context.font = '500 44px Roboto, sans-serif';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
   context.fillStyle = `#${color.getHexString()}`;
@@ -36,6 +36,28 @@ function dispose(object: THREE.Object3D): void {
   });
 }
 
+interface Path {
+  times: number[];
+  lines: { points: (readonly [number, number, number])[]; cut: THREE.Line }[];
+}
+
+/** The body between two outlines with matching points, with closed ends. */
+function part(near: THREE.Vector3[], far: THREE.Vector3[]): THREE.Mesh {
+  const vertices: THREE.Vector3[] = [];
+  near.forEach((a, i) => {
+    const next = (i + 1) % near.length;
+    const [b, c, d] = [near[next]!, far[i]!, far[next]!];
+    vertices.push(a, c, b, b, c, d);
+  });
+  for (const end of [near, far]) {
+    const outline = end.map((p) => new THREE.Vector2(p.x, p.z));
+    for (const triangle of THREE.ShapeUtils.triangulateShape(outline, [])) vertices.push(...triangle.map((i) => end[i]!));
+  }
+  const body = new THREE.BufferGeometry().setFromPoints(vertices);
+  body.computeVertexNormals();
+  return new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color: css('--fm'), side: THREE.DoubleSide, roughness: 0.75 }));
+}
+
 class Scene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -45,6 +67,7 @@ class Scene {
   private readonly towers: { post: THREE.Object3D; head: THREE.Object3D }[] = [];
   private readonly wire: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private jobGroup: THREE.Group | null = null;
+  private path: Path | null = null;
   private shown: Position | null = null;
   private target: Position | null = null;
   private dirty = true;
@@ -66,9 +89,9 @@ class Scene {
     sun.position.set(600, 2500, 1500);
     this.scene.add(sun);
 
-    const muted = css('--muted');
+    const muted = css('--tw');
     const solid = (color: string) => new THREE.MeshStandardMaterial({ color: css(color), roughness: 0.8 });
-    const table = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 80, span - 120, 30), solid('--line'));
+    const table = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 80, span - 120, 30), solid('--tb'));
     table.position.set((x0 + x1) / 2, span / 2, -16);
     this.machine.add(table);
 
@@ -77,22 +100,22 @@ class Scene {
     for (let x = x0; x <= x1; x += 100) lines.push(x, 60, 0, x, span - 60, 0);
     const grid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)),
-      new THREE.LineBasicMaterial({ color: css('--faint') }),
+      new THREE.LineBasicMaterial({ color: css('--gr') }),
     );
     this.machine.add(grid);
 
     [0, span].forEach((y, side) => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 160, 30, 20), solid('--faint'));
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0 + 160, 30, 20), solid('--gr'));
       const outside = side === 0 ? y - 45 : y + 45;
       rail.position.set((x0 + x1) / 2, outside, -20);
       const post = new THREE.Group();
       const column = new THREE.Mesh(new THREE.BoxGeometry(50, 40, height + 80), new THREE.MeshStandardMaterial({
-        color: css('--muted'), transparent: true, opacity: 0.4, depthWrite: false, // never hide the wire
+        color: css('--tw'), transparent: true, opacity: 0.4, depthWrite: false, // never hide the wire
       }));
       column.position.set(0, outside, height / 2 + 10);
       const sign = label(side === 0 ? 'L' : 'R', muted);
       sign.position.set(0, outside, height + 120);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(70, 70, 40), solid('--accent'));
+      const head = new THREE.Mesh(new THREE.BoxGeometry(70, 70, 40), solid('--ac'));
       head.position.set(0, side === 0 ? y - 35 : y + 35, 0);
       post.add(column, sign, head);
       this.machine.add(rail, post);
@@ -100,7 +123,7 @@ class Scene {
     });
 
     const cylinder = new THREE.CylinderGeometry(2.5, 2.5, 1, 8);
-    this.wire = new THREE.Mesh(cylinder, new THREE.MeshBasicMaterial({ color: css('--fg') }));
+    this.wire = new THREE.Mesh(cylinder, new THREE.MeshBasicMaterial({ color: css('--w') }));
     this.machine.add(this.wire);
 
     // Seen from the left tower and above: x runs to the right and z up, like the jog buttons.
@@ -119,67 +142,102 @@ class Scene {
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
-  setMachine(position: Position | null, hot: boolean): void {
+  setMachine(position: Position | null, hot: boolean, instant: boolean): void {
     this.target = position;
-    if (!this.shown && position) this.shown = { ...position };
-    this.wire.material.color = css(hot ? '--hot' : '--fg');
+    if (position && (!this.shown || instant)) this.shown = { ...position };
+    this.wire.material.color = css(hot ? '--hot' : '--w');
     this.wire.scale.x = this.wire.scale.z = hot ? 1.6 : 1;
     this.wire.visible = position !== null;
     for (const { post } of this.towers) post.visible = position !== null;
     this.dirty = true;
   }
 
-  setJob(job: Job | null): void {
+  /** `solid` shows the part by itself; otherwise also the cut and how the wire enters the block. */
+  setJob(job: Job | null, solid: boolean, focus: boolean): void {
     if (this.jobGroup) {
       this.machine.remove(this.jobGroup);
       dispose(this.jobGroup);
-      this.jobGroup = null;
+      this.jobGroup = this.path = null;
     }
     if (job) {
       const { block } = job.spec;
-      const middle = this.info.params['wire.span']!.value / 2;
-      const near = middle - block.width / 2;
-      const far = middle + block.width / 2;
+      const span = this.info.params['wire.span']!.value;
+      const near = (span - block.width) / 2;
+      const far = (span + block.width) / 2;
       const group = new THREE.Group();
 
       const box = new THREE.BoxGeometry(block.length, block.width, block.height);
       const foam = new THREE.Mesh(
         box,
-        new THREE.MeshStandardMaterial({ color: css('--foam'), transparent: true, opacity: 0.28, depthWrite: false }),
+        new THREE.MeshStandardMaterial({ color: css('--bk'), transparent: true, opacity: 0.16, depthWrite: false }),
       );
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(box),
-        new THREE.LineBasicMaterial({ color: css('--foam') }),
+        new THREE.LineBasicMaterial({ color: css('--bk') }),
       );
       for (const part of [foam, edges]) {
-        part.position.set(block.x + block.length / 2, middle, block.height / 2);
+        part.position.set(block.x + block.length / 2, span / 2, block.height / 2);
       }
 
-      const vertices: number[] = [];
-      const index: number[] = [];
-      job.left_face.forEach(([x, z], i) => {
-        const [rx, rz] = job.right_face[i]!;
-        vertices.push(x, near, z, rx, far, rz);
-        if (i > 0) index.push(2 * i - 2, 2 * i - 1, 2 * i, 2 * i - 1, 2 * i + 1, 2 * i);
-      });
-      const surface = new THREE.BufferGeometry();
-      surface.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-      surface.setIndex(index);
-      surface.computeVertexNormals();
-      const cut = new THREE.Mesh(
-        surface,
-        new THREE.MeshStandardMaterial({ color: css('--cut'), side: THREE.DoubleSide, roughness: 0.7 }),
-      );
-      group.add(cut, foam, edges);
-      for (const [face, y] of [[job.left_face, near], [job.right_face, far]] as const) {
-        const points = face.map(([x, z]) => new THREE.Vector3(x, y, z));
-        group.add(new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(points),
-          new THREE.LineBasicMaterial({ color: css('--fg') }),
-        ));
+      // The wire is straight, so its points on the foam faces follow from the holders.
+      const on = (y: number) => job.holders.map((p) => new THREE.Vector3(
+        p.left_x + ((p.right_x - p.left_x) * y) / span, y, p.left_z + ((p.right_z - p.left_z) * y) / span,
+      ));
+      const faces = [on(near), on(far)] as const;
+      group.add(foam, edges, part(faces[0].slice(1, -1), faces[1].slice(1, -1)));
+
+      if (!solid) {
+        const lines = faces.map((points, side) => {
+          const y = side === 0 ? near - 1 : far + 1; // just outside, so that the part does not cover it
+          const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p.x, y, p.z))),
+            new THREE.LineBasicMaterial({ color: css('--w'), transparent: true, opacity: 0.45 }),
+          );
+          const cut = new THREE.Line(
+            new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(points.length * 3 + 3), 3)),
+            new THREE.LineBasicMaterial({ color: css('--hot') }),
+          );
+          cut.frustumCulled = false;
+          group.add(line, cut);
+          return { points: points.map((p) => [p.x, y, p.z] as const), cut };
+        });
+        this.path = { times: job.times, lines };
       }
       this.jobGroup = group;
       this.machine.add(group);
+      if (focus) this.focusOn(block, span);
+    }
+    this.dirty = true;
+  }
+
+  private focused = '';
+
+  /** Look at the block from the front left. Stays put while only the shape changes. */
+  private focusOn(block: Job['spec']['block'], span: number): void {
+    const key = JSON.stringify(block);
+    if (key === this.focused) return;
+    this.focused = key;
+    const size = Math.max(block.length, block.width, block.height * 2);
+    this.controls.target.set(block.x + block.length / 2, block.height / 2, -span / 2);
+    this.camera.position.copy(this.controls.target).add(new THREE.Vector3(size * 0.75, size * 0.95, size * 1.7));
+    this.controls.update();
+  }
+
+  /** Colours the part of the path that is cut after `time` seconds. */
+  setDone(time: number): void {
+    if (!this.path) return;
+    const { times, lines } = this.path;
+    let last = times.findIndex((t) => t > time) - 1;
+    if (last < 0) last = time <= 0 ? 0 : times.length - 1;
+    const next = Math.min(last + 1, times.length - 1);
+    const part = next === last ? 0 : Math.max(0, (time - times[last]!) / (times[next]! - times[last]!));
+    for (const { points, cut } of lines) {
+      const position = cut.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i <= last; i++) position.setXYZ(i, ...points[i]!);
+      const [a, b] = [points[last]!, points[next]!];
+      position.setXYZ(last + 1, a[0] + (b[0] - a[0]) * part, a[1], a[2] + (b[2] - a[2]) * part);
+      position.needsUpdate = true;
+      cut.geometry.setDrawRange(0, time <= 0 ? 0 : last + 2);
     }
     this.dirty = true;
   }
@@ -237,29 +295,33 @@ class Scene {
   }
 }
 
-export function MachineView() {
+export function MachineView(props: {
+  position: Position | null; hot: boolean; job: Job | null;
+  done: number; // seconds of the cut that are done
+  className?: string;
+  solid?: boolean;
+  focus?: boolean; // look at the block instead of the whole machine
+  instant?: boolean; // do not smooth the motion
+}) {
+  const { position, hot, job, done, solid = false, focus = false, instant = false } = props;
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene | null>(null);
   const info = useStore((s) => s.info);
-  const machine = useStore((s) => s.live?.machine ?? null);
-  const job = useStore((s) => s.job);
+  const theme = useStore((s) => s.theme); // the scene reads its colours only once
 
   useEffect(() => {
     if (!host.current || !info) return;
     const created = new Scene(host.current, info);
     scene.current = created;
-    created.setJob(useStore.getState().job);
     return () => {
       created.destroy();
       scene.current = null;
     };
-  }, [info]);
+  }, [info, theme]);
 
-  useEffect(() => {
-    scene.current?.setMachine(machine?.position ?? null, (machine?.heater.commanded_power ?? 0) > 0);
-  }, [machine, info]);
+  useEffect(() => scene.current?.setMachine(position, hot, instant), [position, hot, instant, info, theme]);
+  useEffect(() => scene.current?.setJob(job, solid, focus), [job, solid, focus, info, theme]);
+  useEffect(() => scene.current?.setDone(done), [done, job, solid, info, theme]);
 
-  useEffect(() => scene.current?.setJob(job), [job]);
-
-  return <div className="view3d" ref={host} role="img" aria-label="3D view of the towers, the wire and the foam block" />;
+  return <div className={`view3d ${props.className ?? ''}`} ref={host} role="img" aria-label="3D view of the towers, the wire and the foam block" />;
 }

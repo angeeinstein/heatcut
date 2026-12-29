@@ -7,6 +7,7 @@ from fake_controller import FakeController
 
 from heatcut.app import controller as module
 from heatcut.app.controller import MachineController
+from heatcut.app.gcode import read_lines
 from heatcut.axes import Axis
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend, MachineState
 from heatcut.backend.grblhal import GrblHalBackend
@@ -146,3 +147,60 @@ async def test_silent_controller_counts_as_lost_and_gets_no_heartbeats(
     beats = fake.heartbeats
     await eventually(lambda: not controller.connected)
     assert fake.heartbeats <= beats + 2
+
+
+async def test_action_runs_step_by_step_and_can_be_stopped(
+    machine: MachineConfig, controller: MachineController, fake: FakeController
+) -> None:
+    lines = ["M3 S20", "G1 X200 A200", "M5", "G1 X300 A300"]
+    controller.start_action("Test", read_lines(machine, lines))
+    await eventually(lambda: fake.state == "Jog")
+    assert controller.busy and fake.power == 20
+    with pytest.raises(CommandRejected, match="Test"):
+        await controller.jog({Axis.LEFT_X: 1}, 5)
+    fake.position, fake.state = [200, 100, 100, 200], "Idle"
+    await eventually(lambda: fake.power == 0 and fake.state == "Jog")
+    await state(controller, MachineState.JOGGING)
+    await controller.cancel()
+    assert controller.action is None
+    await eventually(lambda: 0x85 in fake.realtime)
+
+
+async def test_action_ends_with_an_emergency_stop(
+    machine: MachineConfig, controller: MachineController, fake: FakeController
+) -> None:
+    controller.start_action("Test", read_lines(machine, ["G1 X200 A200", "M3 S20"]))
+    await eventually(lambda: fake.state == "Jog")
+    await controller.emergency_stop()
+    await state(controller, MachineState.EMERGENCY_STOP)
+    await asyncio.sleep(0.05)
+    assert controller.action is None
+    assert "M3 S20.0" not in fake.lines
+
+
+async def test_result_of_a_job_is_reported(
+    machine: MachineConfig, fake: FakeController, controller: MachineController, job: Job
+) -> None:
+    results: list[tuple[str, float]] = []
+    controller._job_ended = lambda active, result: results.append((result, active.fraction))
+    for end, expected in (("Idle", "finished"), ("Alarm:9", "stopped")):
+        fake.state = "Idle"
+        await state(controller, MachineState.IDLE)
+        await controller.start_job(job)
+        await state(controller, MachineState.RUNNING)
+        fake.state = end
+        await eventually(lambda: controller.active is None)
+        assert results[-1][0] == expected
+    assert results[0][1] == 1
+
+
+async def test_wanted_overrides_are_sent_until_reported(
+    controller: MachineController, fake: FakeController, job: Job
+) -> None:
+    await controller.start_job(job)
+    await state(controller, MachineState.RUNNING)
+    fake.overrides = [100, 100]
+    controller.adjust(speed=79, power=110)
+    await eventually(lambda: fake.overrides == [79, 110])
+    await asyncio.sleep(0.05)
+    assert fake.overrides == [79, 110]

@@ -6,6 +6,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+_OVERRIDES = {0x91: (0, 10), 0x92: (0, -10), 0x93: (0, 1), 0x94: (0, -1)}
+_OVERRIDES |= {0x9A: (1, 10), 0x9B: (1, -10), 0x9C: (1, 1), 0x9D: (1, -1)}
+
 
 class FakeController:
     def __init__(self) -> None:
@@ -22,6 +25,8 @@ class FakeController:
         self.uploaded: list[str] = []
         self.answers: dict[str, str] = {}
         """Answer for lines that start with the key, instead of ok."""
+        self.overrides: list[int] | None = None
+        """Speed and power in percent, reported during a job if set."""
         self.silent = False
         self.hold_upload = asyncio.Event()
         self.hold_upload.set()
@@ -49,6 +54,8 @@ class FakeController:
     def _report(self) -> None:
         position = ",".join(f"{v:.3f}" for v in self.position)
         pins = f"|Pn:{self.pins}" if self.pins else ""
+        if self.overrides and self.state == "Run":
+            pins += f"|Ov:{self.overrides[0]},100,{self.overrides[1]}"
         job = "|HCJ:1,5,job" if self.state[:3] in ("Run", "Hol") else ""
         self._write(
             f"<{self.state}|MPos:{position}|FS:0,0{pins}"
@@ -83,6 +90,10 @@ class FakeController:
                     line = b""
 
     def _act(self, byte: int) -> None:
+        if self.overrides and byte in _OVERRIDES:
+            index, change = _OVERRIDES[byte]
+            self.overrides[index] += change
+            return
         self.realtime.append(byte)
         if byte == ord("!"):
             self.state = "Hold:0"

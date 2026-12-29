@@ -8,6 +8,7 @@ from heatcut.backend.base import (
     MachineBackend,
     MachineState,
     MachineStatus,
+    Overrides,
     Program,
     ProgramProgress,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "MachineBackend",
     "MachineState",
     "MachineStatus",
+    "Overrides",
     "Program",
     "ProgramProgress",
 ]

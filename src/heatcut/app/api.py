@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable
 from importlib.metadata import version
@@ -16,13 +18,23 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from heatcut.app.controller import POLL_INTERVAL_S
-from heatcut.app.core import Core
+from heatcut.app.controller import OVERRIDE_RANGE, POLL_INTERVAL_S
+from heatcut.app.core import Core, MachineValueError
+from heatcut.app.gcode import GcodeError, Reader, read_lines
+from heatcut.app.library import Id, Material, Project, QuickAction, Target
 from heatcut.app.settings import Connection
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
 from heatcut.config import iter_params
-from heatcut.jobs import Job, JobError, JobSpec, max_wire_power, plan_job
+from heatcut.jobs import (
+    Job,
+    JobError,
+    JobSpec,
+    blocked_approach,
+    build_program,
+    max_wire_power,
+    plan_job,
+)
 from heatcut.limits import wire_extension
 
 SEND_TIMEOUT_S = 2.0
@@ -40,6 +52,26 @@ class JogRequest(_Model):
 
 class HeaterRequest(_Model):
     power: Annotated[float, Field(ge=0, le=10000)]
+
+
+Percent = Annotated[int, Field(ge=OVERRIDE_RANGE[0], le=OVERRIDE_RANGE[1])]
+
+
+class AdjustRequest(_Model):
+    speed: Percent
+    power: Percent
+
+
+class ConsoleRequest(_Model):
+    line: Annotated[str, Field(max_length=200)]
+    relative: bool = False
+    """G91 was sent before. The browser remembers it, so that screens do not disturb each other."""
+    speed: Annotated[float, Field(gt=0, le=1000)] = 10
+    """In mm/s, for G1 without F."""
+
+
+class Note(_Model):
+    note: Annotated[str, Field(max_length=500)]
 
 
 def _position(position: AxisPosition) -> dict[str, float]:
@@ -73,9 +105,26 @@ def state_message(core: Core) -> dict[str, Any]:
             ),
             "message": status.message,
         }
+    active = controller.active
     return {
         "type": "state",
         "machine": machine,
+        "revision": core.revision,
+        "action": controller.action,
+        "job": (
+            {
+                "project": active.project,
+                "started": active.started,
+                "elapsed": max(0.0, time.time() - active.started),
+                "remaining": active.remaining,
+                "fraction": active.fraction,
+                "time_done": active.time_done,
+                "speed_percent": active.wanted.speed,
+                "power_percent": active.wanted.power,
+            }
+            if active
+            else None
+        ),
         "offline_reason": None if status else controller.offline_reason,
         "target": core.settings.current.connection.target,
         "update": core.updater.status().model_dump() if core.updater.available else None,
@@ -92,6 +141,7 @@ def _job_message(job: Job) -> dict[str, Any]:
         "left_face": job.left_face,
         "right_face": job.right_face,
         "holders": [_position(job.start), *(_position(cut.target) for cut in job.cuts)],
+        "times": list(itertools.accumulate((cut.duration for cut in job.cuts), initial=0.0)),
         "cutting_time": job.cutting_time,
     }
 
@@ -135,8 +185,70 @@ def _routes(core: Core) -> APIRouter:
         return {
             "name": config.name,
             "max_wire_power": max_wire_power(config),
+            "letters": {axis.value: letter for axis, letter in config.gcode_letters.items()},
             "params": {path: param.model_dump() for path, param in iter_params(config)},
         }
+
+    @router.put("/machine")
+    async def set_machine(values: dict[str, float]) -> Response:
+        return await done(core.set_machine_values(values))
+
+    @router.delete("/machine")
+    async def reset_machine() -> Response:
+        return await done(core.set_machine_values(None))
+
+    # What the user keeps
+
+    @router.get("/library")
+    async def library() -> dict[str, Any]:
+        return {
+            "revision": core.revision,
+            **core.library.library.model_dump(),
+            **core.library.history.model_dump(),
+        }
+
+    @router.put("/projects")
+    async def put_project(project: Project) -> Response:
+        core.library.put_project(project)
+        return Response(status_code=204)
+
+    @router.delete("/projects/{id}")
+    async def delete_project(id: Id) -> Response:
+        core.library.delete_project(id)
+        return Response(status_code=204)
+
+    @router.put("/materials")
+    async def put_material(material: Material) -> Response:
+        core.library.put_material(material)
+        return Response(status_code=204)
+
+    @router.delete("/materials/{id}")
+    async def delete_material(id: Id) -> Response:
+        core.library.delete_material(id)
+        return Response(status_code=204)
+
+    @router.put("/actions")
+    async def put_action(action: QuickAction) -> Response:
+        read_lines(controller.config, action.lines)
+        core.library.put_action(action)
+        return Response(status_code=204)
+
+    @router.delete("/actions/{id}")
+    async def delete_action(id: Id) -> Response:
+        core.library.delete_action(id)
+        return Response(status_code=204)
+
+    @router.put("/cuts/{id}/note")
+    async def set_note(id: Id, note: Note) -> Response:
+        core.library.set_note(id, note.note)
+        return Response(status_code=204)
+
+    @router.post("/wire-changed/{target}")
+    async def wire_changed(target: Target) -> Response:
+        core.library.new_wire(target)
+        return Response(status_code=204)
+
+    # Jobs
 
     @router.get("/job")
     async def current_job() -> dict[str, Any] | None:
@@ -147,9 +259,26 @@ def _routes(core: Core) -> APIRouter:
     async def preview(spec: JobSpec) -> dict[str, Any]:
         return _job_message(plan_job(spec, controller.config))
 
+    @router.post("/job/program")
+    async def program(spec: JobSpec) -> dict[str, str]:
+        config = controller.config
+        return {"gcode": build_program(plan_job(spec, config), config).gcode}
+
+    @router.post("/job/ready")
+    async def ready(spec: JobSpec) -> dict[str, str | None]:
+        """What stops this job from being started now, apart from the machine's state."""
+        job = plan_job(spec, controller.config)
+        status = controller.status
+        return {"blocked": blocked_approach(job, status.position) if status else None}
+
     @router.post("/job/start")
-    async def start(spec: JobSpec) -> Response:
-        return await done(controller.start_job(plan_job(spec, controller.config)))
+    async def start(spec: JobSpec, project: Id | None = None) -> Response:
+        return await done(controller.start_job(plan_job(spec, controller.config), project))
+
+    @router.post("/job/adjust")
+    async def adjust(request: AdjustRequest) -> Response:
+        controller.adjust(request.speed, request.power)
+        return Response(status_code=204)
 
     @router.post("/job/pause")
     async def pause() -> Response:
@@ -174,6 +303,21 @@ def _routes(core: Core) -> APIRouter:
     @router.post("/heater")
     async def heater(request: HeaterRequest) -> Response:
         return await done(controller.set_heater_power(request.power))
+
+    @router.post("/console")
+    async def console(request: ConsoleRequest) -> dict[str, Any]:
+        """Run one line of G-code with the same checks as every other move."""
+        reader = Reader(controller.config, request.relative, request.speed)
+        answer = await controller.run_line(request.line, reader)
+        return {"answer": answer, "relative": reader.relative, "speed": reader.speed}
+
+    @router.post("/actions/{id}/run")
+    async def run_action(id: Id) -> Response:
+        action = next((a for a in core.library.library.actions if a.id == id), None)
+        if action is None:
+            raise CommandRejected("This quick action does not exist any more.")
+        controller.start_action(action.name, read_lines(controller.config, action.lines))
+        return Response(status_code=204)
 
     @router.post("/emergency-stop")
     async def emergency_stop() -> Response:
@@ -263,8 +407,10 @@ def create_app(core: Core, frontend: Path | None = None) -> FastAPI:
         response: Response = await call_next(request)
         return response
 
+    @app.exception_handler(GcodeError)
+    @app.exception_handler(MachineValueError)
     @app.exception_handler(JobError)
-    async def job_error(request: Request, error: JobError) -> JSONResponse:
+    async def wrong_input(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=422)
 
     @app.exception_handler(CommandRejected)

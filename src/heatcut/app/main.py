@@ -9,7 +9,7 @@ from pathlib import Path
 import uvicorn
 
 from heatcut.app.api import create_app
-from heatcut.app.core import Core
+from heatcut.app.core import Core, machine_values_path
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.config import load_machine_config
 
@@ -29,11 +29,14 @@ def main() -> None:
         logging.warning("no browser interface at %s, build it first (see README.md)", ui)
         ui = None
 
+    data_folder = _path("HEATCUT_DATA_DIR") or repository / "data"
     core = Core(
         config=load_machine_config(_path("HEATCUT_MACHINE_CONFIG")),
-        data_folder=_path("HEATCUT_DATA_DIR") or repository / "data",
+        data_folder=data_folder,
         # The 3D page of the simulator is reachable from wherever HeatCut is.
-        simulator=SimulatorProcess(view_host=host),
+        simulator=SimulatorProcess(
+            view_host=host, machine_values=machine_values_path(data_folder).absolute()
+        ),
         update_status_file=_path("HEATCUT_UPDATE_STATUS"),
     )
     app = create_app(core, ui)

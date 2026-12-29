@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from heatcut.app.api import create_app
 from heatcut.app.core import Core
 from heatcut.app.simulator import SimulatorProcess
-from heatcut.config import MachineConfig
+from heatcut.config import MachineConfig, load_machine_config
 
 JOB = {
     "name": "Disc",
@@ -106,3 +106,61 @@ def test_update_request_blocks_the_machine_until_it_is_finished(
     assert client.post("/api/home").status_code == 409
     status.write_text('{"state": "done", "message": "Up to date.", "finished_at": 5}')
     assert client.post("/api/job/start", json=JOB).status_code == 204
+
+
+def test_projects_history_and_progress(core: Core, client: TestClient) -> None:
+    wait(client, connected=True)
+    project = {"id": "p1", "spec": JOB, "material": "xps"}
+    assert client.put("/api/projects", json=project).status_code == 204
+    assert client.post("/api/job/start?project=p1", json=JOB).status_code == 204
+    wait(client, job_active=True)
+    assert client.post("/api/job/adjust", json={"speed": 80, "power": 110}).status_code == 204
+    assert client.post("/api/job/adjust", json={"speed": 500, "power": 1}).status_code == 422
+    with client.websocket_connect("/api/ws") as socket:
+        job = socket.receive_json()["job"]
+    assert job["speed_percent"] == 80 and job["project"] == "p1" and job["remaining"] > 0
+    client.post("/api/cancel")
+    wait(client, job_active=False)
+    library = client.get("/api/library").json()
+    assert library["projects"][0]["spec"]["name"] == "Disc"
+    assert [(c["result"], c["material"]) for c in library["cuts"]] == [("cancelled", "XPS")]
+
+
+def test_console_and_actions(core: Core, client: TestClient) -> None:
+    wait(client, connected=True)
+
+    def send(line: str) -> tuple[int, str]:
+        response = client.post("/api/console", json={"line": line})
+        body = response.json()
+        return response.status_code, body.get("answer") or body["detail"]
+
+    assert send("M3 S500") == (409, "The wire supply allows up to 50 W.")
+    code, text = send("G1 X2100")
+    assert code == 409 and "outside 0 to 2000" in text
+    code, text = send("G1 X900")
+    assert code == 409 and "too far apart" in text
+    assert send("G7")[0] == 422
+    assert send("M3 S20") == (200, "ok") and send("M5") == (200, "ok")
+    assert send("G1 X300 A300") == (200, "ok")
+    action = {"id": "x", "name": "Bad", "lines": ["G1"]}
+    assert client.put("/api/actions", json=action).status_code == 422
+    assert client.post("/api/actions/none/run").status_code == 409
+
+
+def test_machine_values_are_checked_saved_and_given_to_the_simulator(
+    machine: MachineConfig, tmp_path: Path, core: Core, client: TestClient
+) -> None:
+    wait(client, connected=True)
+    response = client.put("/api/machine", json={"horizontal.homing_speed": 99})
+    assert response.status_code == 422 and "homing speed" in response.json()["detail"]
+    assert client.put("/api/machine", json={"wire.foo": 1}).status_code == 422
+    assert client.put("/api/machine", json={"wire.max_extension": 30}).status_code == 204
+    value = client.get("/api/machine").json()["params"]["wire.max_extension"]
+    assert value["value"] == 30 and value["note"] == "Set in HeatCut"
+    assert core.controller.config.wire.max_extension.value == 30
+    values = tmp_path / "data" / "machine-values.json"
+    assert load_machine_config(None, values).wire.max_extension.value == 30
+    again = Core(machine, tmp_path / "data", core.simulator)
+    assert again.config.wire.max_extension.value == 30
+    assert client.delete("/api/machine").status_code == 204
+    assert core.config == machine

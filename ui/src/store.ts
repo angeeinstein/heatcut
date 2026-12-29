@@ -1,32 +1,69 @@
 import { create } from 'zustand';
-import type { Jog, Job, MachineInfo, StateMessage } from './api';
-import { get as fetchJson } from './api';
+import type { Axis, Job, Jog, Library, MachineInfo, StateMessage } from './api';
+import { get as fetchJson, post } from './api';
+
+export type Theme = 'dark' | 'light';
+export interface ConsoleLine { id: number; time: number; kind: 'sent' | 'answer' | 'error'; text: string; good?: boolean }
 
 interface Store {
   online: boolean; // connected to HeatCut itself, not to the machine
   live: StateMessage | null;
   info: MachineInfo | null;
-  job: Job | null; // what the 3D view shows
+  library: Library | null;
+  job: Job | null; // the last started cut
+  finished: boolean; // a cut has ended and its result was not dismissed yet
+  heat: { time: number; power: number }[]; // the last minute
   toast: { id: number; text: string } | null;
-  showError: (error: unknown) => void;
-  setJob: (job: Job | null) => void;
+  page: string;
+  theme: Theme;
+  handSpeed: number; // mm/s
+  handPower: number; // W
+  console: ConsoleLine[];
+  cleared: number; // time before which messages are hidden in the console
+  relative: boolean; // G91 was typed
+  feed: number; // of G1 in the console, mm/s
 }
 
-let toastId = 0;
+const page = () => location.hash.replace(/^#\/?/, '') || 'dashboard';
 
-export const useStore = create<Store>((set) => ({
+export const useStore = create<Store>(() => ({
   online: false,
   live: null,
   info: null,
+  library: null,
   job: null,
+  finished: false,
+  heat: [],
   toast: null,
-  showError: (error) => {
-    const id = ++toastId;
-    set({ toast: { id, text: error instanceof Error ? error.message : String(error) } });
-    setTimeout(() => set((s) => (s.toast?.id === id ? { toast: null } : s)), 6000);
-  },
-  setJob: (job) => set({ job }),
+  page: page(),
+  theme: localStorage.getItem('heatcut.theme') === 'light' ? 'light' : 'dark',
+  handSpeed: 10,
+  handPower: 20,
+  console: [],
+  cleared: 0,
+  relative: false,
+  feed: 10,
 }));
+
+const set = useStore.setState;
+const read = useStore.getState;
+
+window.addEventListener('hashchange', () => set({ page: page() }));
+export const go = (to: string) => { location.hash = `/${to}`; };
+
+export function setTheme(theme: Theme): void {
+  localStorage.setItem('heatcut.theme', theme);
+  document.documentElement.classList.toggle('light', theme === 'light');
+  set({ theme });
+}
+
+let nextId = 0;
+
+export function showError(error: unknown): void {
+  const id = ++nextId;
+  set({ toast: { id, text: error instanceof Error ? error.message : String(error) } });
+  setTimeout(() => set((s) => (s.toast?.id === id ? { toast: null } : s)), 8000);
+}
 
 /** Runs a command and shows its error, if any. */
 export async function run(command: () => Promise<unknown>): Promise<boolean> {
@@ -34,9 +71,71 @@ export async function run(command: () => Promise<unknown>): Promise<boolean> {
     await command();
     return true;
   } catch (error) {
-    useStore.getState().showError(error);
+    showError(error);
     return false;
   }
+}
+
+function log(kind: ConsoleLine['kind'], text: string): number {
+  const id = ++nextId;
+  set((s) => ({ console: [...s.console, { id, time: Date.now() / 1000, kind, text }].slice(-300) }));
+  return id;
+}
+
+/** Sends one line of G-code. It gets the same checks as every other move. */
+export async function sendLine(line: string): Promise<void> {
+  const sent = log('sent', line);
+  try {
+    const { relative, feed } = read();
+    const reply = await post<{ answer: string; relative: boolean; speed: number }>('/console', { line, relative, speed: feed });
+    set((s) => ({
+      relative: reply.relative,
+      feed: reply.speed,
+      console: s.console.map((entry) => (entry.id === sent ? { ...entry, good: true } : entry)),
+    }));
+    log('answer', reply.answer);
+  } catch (error) {
+    log('error', error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** Moves to absolute positions, or refuses with a message if a limit is in the way. */
+export function moveTo(target: Partial<Record<Axis, number>>): Promise<boolean> {
+  const { info, handSpeed } = read();
+  const words = Object.entries(target).map(([axis, value]) => `${info!.letters[axis as Axis]}${value.toFixed(3)}`);
+  return run(() => post('/console', { line: `G1 ${words.join(' ')} F${(handSpeed * 60).toFixed(1)}` }));
+}
+
+let revision: number | null = null;
+
+function loadAgain(): void {
+  fetchJson<MachineInfo>('/machine').then((info) => {
+    // A new object rebuilds the 3D view, so keep the old one if nothing changed.
+    if (JSON.stringify(info) !== JSON.stringify(read().info)) set({ info });
+  }, () => undefined);
+  fetchJson<Library>('/library').then((library) => set({ library }), () => undefined);
+}
+
+function receive(live: StateMessage): void {
+  const before = read().live;
+  if (live.revision !== revision) {
+    revision = live.revision;
+    loadAgain();
+  }
+  if (live.job && live.job.started !== before?.job?.started) {
+    set({ finished: false });
+    fetchJson<Job | null>('/job').then((job) => set({ job }), () => undefined);
+  }
+  const lastSeen = before?.events.at(-1)?.id;
+  const news = before ? live.events.filter((e) => e.level !== 'info' && e.id > (lastSeen ?? -1)) : [];
+  if (news.length) showError(news.at(-1)!.text);
+  const now = Date.now() / 1000;
+  set((s) => ({
+    live,
+    online: true,
+    finished: s.finished || (!live.job && !!before?.job),
+    heat: [...s.heat.filter((h) => h.time > now - 60), { time: now, power: live.machine?.heater.commanded_power ?? 0 }],
+  }));
 }
 
 let socket: WebSocket | null = null;
@@ -54,22 +153,22 @@ export function connect(): void {
   };
   ws.onopen = () => {
     alive();
-    fetchJson<MachineInfo>('/machine').then((info) => useStore.setState({ info }), () => undefined);
+    revision = null; // HeatCut may have been updated in the meantime
   };
   ws.onmessage = (message) => {
     alive();
     const data = JSON.parse(message.data as string) as StateMessage | { type: 'error'; text: string };
     if (data.type === 'state') {
-      useStore.setState({ live: data, online: true });
+      receive(data);
     } else {
       stopHold();
-      useStore.getState().showError(data.text);
+      showError(data.text);
     }
   };
   ws.onclose = () => {
     clearTimeout(silence);
     stopHold();
-    useStore.setState({ online: false, live: null });
+    set({ online: false, live: null });
     setTimeout(connect, 1000);
   };
 }

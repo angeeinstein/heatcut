@@ -28,12 +28,13 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--view-host", default=env("HEATCUT_SIM_VIEW_HOST", "127.0.0.1"))
     parser.add_argument("--view-port", type=int, default=env("HEATCUT_SIM_VIEW_PORT", "2380"))
     parser.add_argument("--config", type=Path, default=env("HEATCUT_MACHINE_CONFIG") or None)
+    parser.add_argument("--values", type=Path, default=env("HEATCUT_MACHINE_VALUES") or None)
     parser.add_argument("--seed", type=int, default=1, help="start position and switch noise")
     return parser.parse_args()
 
 
 async def _serve(arguments: argparse.Namespace) -> None:
-    config = load_machine_config(arguments.config)
+    config = load_machine_config(arguments.config, arguments.values)
     server = SimulatorServer(Controller(config, SimulatorSettings(seed=arguments.seed)))
     view = uvicorn.Server(
         uvicorn.Config(

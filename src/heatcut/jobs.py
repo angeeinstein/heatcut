@@ -28,6 +28,8 @@ CLEARANCE_MM = 15.0
 """Distance kept from the block while the wire is cold or heating up."""
 MIN_WALL_MM = 5.0
 """Foam that must remain around the shape, so that the wire does not break out."""
+FIRST_CUT_LINE = 9
+"""Line of the program with the first cut, counted from 1."""
 _CIRCLE_SEGMENTS = 120
 _AIRFOIL_POINTS_PER_SIDE = 60
 
@@ -112,6 +114,19 @@ class Job:
     @property
     def cutting_time(self) -> float:
         return self.heat_time + sum(cut.duration for cut in self.cuts)
+
+    def time_cut(self, line: int, position: AxisPosition) -> float:
+        """Seconds of cutting done, when the program is at `line` and the wire at `position`."""
+        done = line - FIRST_CUT_LINE
+        if done < 0:
+            return 0.0
+        if done >= len(self.cuts):
+            return sum(cut.duration for cut in self.cuts)
+        cut = self.cuts[done]
+        before = self.cuts[done - 1].target if done else self.start
+        axis = max(Axis, key=lambda a: abs(cut.target[a] - before[a]))
+        part = (position[axis] - before[axis]) / (cut.target[axis] - before[axis])
+        return sum(c.duration for c in self.cuts[:done]) + cut.duration * min(1.0, max(0.0, part))
 
 
 def max_wire_power(config: MachineConfig) -> float:
@@ -323,6 +338,7 @@ def build_program(job: Job, config: MachineConfig) -> Program:
         f"G4 P{job.heat_time:g}",
         "G93",
     ]
+    assert len(lines) == FIRST_CUT_LINE - 1
     lines += [
         f"G1 {_words(config, cut.target, list(Axis))} F{60 / cut.duration:.5f}" for cut in job.cuts
     ]
