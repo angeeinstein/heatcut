@@ -227,3 +227,15 @@ fieldset:disabled{opacity:.55}
 .typing .dialog{max-height:calc(100dvh - var(--kb) - 16px);margin-top:8px}
 .typing .dialog.full{height:calc(100dvh - var(--kb) - 16px)}
 .hc .stopb{height:auto}
+/* As for (pointer: coarse), which a touchscreen that also looks like a mouse does not match. */
+.touch .btn,.touch .seg button{height:42px}
+.touch .fd{height:44px}
+.touch .hc .fd input,.touch .hc .fd select{font-size:16px}
+.touch .ib{width:44px;height:44px}
+.touch .li{min-height:52px}
+.touch input[type=range]{height:42px}
+.touch input[type=checkbox]{width:22px;height:22px}
+.touch .hc .stopb{height:auto}
+.touch .pin .keys .btn{height:52px}
+.touch .toast .ib{width:32px;height:32px}
+.touch:not(.mouse) *{cursor:none!important}

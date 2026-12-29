@@ -26,6 +26,8 @@ Restart=always
 RestartSec=3
 RestartSteps=5
 RestartMaxDelaySec=60
+# Cage does not always end when asked to, and there is nothing to lose.
+TimeoutStopSec=5
 
 [Install]
 WantedBy=multi-user.target
