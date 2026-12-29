@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 import step_parts
+from fake_controller import FakeController
 from fastapi.testclient import TestClient
 
 from heatcut.app.api import create_app
@@ -67,7 +68,7 @@ def unlock(client: TestClient, pin: str = "1234") -> int:
 
 
 def wait(client: TestClient, **wanted: Any) -> None:
-    for _ in range(100):
+    for _ in range(400):  # patient, because other tests may keep the computer busy
         health = client.get("/api/health").json()
         if all(health[key] == value for key, value in wanted.items()):
             return
@@ -256,6 +257,13 @@ async def test_foam_is_put_on_the_simulated_table(
         assert (await simulator.live(live["changes"]))["foam"]["block"] is None
     finally:
         await simulator.stop()
+
+
+async def test_another_program_on_the_port_of_the_simulators_page(fake: FakeController) -> None:
+    simulator = SimulatorProcess(view_port=fake.port)
+    await simulator.place_foam({})  # must not raise, because the cut goes on without foam
+    with pytest.raises(OSError):
+        await simulator.live(-1)
 
 
 def test_real_machine_has_no_simulated_time(core: Core, client: TestClient) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import logging
 import os
@@ -94,9 +95,13 @@ class SimulatorProcess:
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
         def send() -> bytes:
-            with direct.open(request, timeout=_VIEW_TIMEOUT_S) as response:
-                content: bytes = response.read()
-                return content
+            try:
+                with direct.open(request, timeout=_VIEW_TIMEOUT_S) as response:
+                    content: bytes = response.read()
+                    return content
+            except http.client.HTTPException as error:
+                # Another program may use the port of the simulator's page.
+                raise OSError("The simulator's page gives no useful answer.") from error
 
         return await asyncio.to_thread(send)
 
