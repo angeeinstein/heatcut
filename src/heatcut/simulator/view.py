@@ -23,9 +23,12 @@ _UPDATE_INTERVAL = 0.05
 _STATIC = Path(__file__).with_name("static")
 
 
-class SetTimeFactor(BaseModel):
-    action: Literal["time_factor"]
+class TimeFactor(BaseModel):
     value: float = Field(gt=0, le=MAX_TIME_FACTOR)
+
+
+class SetTimeFactor(TimeFactor):
+    action: Literal["time_factor"]
 
 
 class SetSwitch(BaseModel):
@@ -174,6 +177,24 @@ def create_app(server: SimulatorServer) -> FastAPI:
     @app.get("/api/foam")
     async def get_foam() -> dict[str, Any]:
         return describe(server.controller.cutting)
+
+    described: tuple[int, dict[str, Any]] | None = None
+
+    @app.get("/api/live")
+    async def live(known: int = -1) -> dict[str, Any]:
+        """For HeatCut's own view. `foam` is left out if the state `known` is still right."""
+        nonlocal described
+        changes = server.controller.cutting.changes
+        foam = None
+        if changes != known:
+            if described is None or described[0] != changes:
+                described = (changes, describe(server.controller.cutting))
+            foam = described[1]
+        return {"time_factor": server.time_factor, "changes": changes, "foam": foam}
+
+    @app.put("/api/time-factor", status_code=204)
+    async def put_time_factor(factor: TimeFactor) -> None:
+        server.time_factor = factor.value
 
     @app.put("/api/foam", status_code=204)
     async def put_foam(foam: PlaceFoam) -> None:

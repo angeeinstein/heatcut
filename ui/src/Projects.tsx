@@ -34,8 +34,8 @@ export function NewButtons() {
   const library = useStore((s) => s.library);
   return (
     <>
-      <button className="btn hs" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.wing_panel, 'New wing')}><Icon path={mdiAirplane} />New wing</button>
-      <button className="btn hs" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.rectangle, 'New shape')}><Icon path={mdiShapeOutline} />New shape</button>
+      <button className="btn" aria-label="New wing" title="New wing" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.wing_panel, 'New wing')}><Icon path={mdiAirplane} /><span className="hs">New wing</span></button>
+      <button className="btn" aria-label="New shape" title="New shape" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.rectangle, 'New shape')}><Icon path={mdiShapeOutline} /><span className="hs">New shape</span></button>
     </>
   );
 }
@@ -58,7 +58,7 @@ export function Projects() {
       </div>
       <div className="scr">
         <table className="tbl">
-          <thead><tr><th /><th>Name</th><th>Made from</th><th>Foam</th><th>Changed</th><th>Last cut</th><th /></tr></thead>
+          <thead><tr><th /><th>Name</th><th className="wide">Made from</th><th className="wide">Foam</th><th>Changed</th><th className="wide">Last cut</th><th /></tr></thead>
           <tbody>
             {projects.map((p) => {
               const last = library!.cuts.filter((cut) => cut.project === p.id).at(-1);
@@ -66,10 +66,10 @@ export function Projects() {
                 <tr key={p.id} className="open" onClick={() => go(`prepare/${p.id}`)}>
                   <td style={{ width: 88 }}><Thumbnail points={p.sketch} /></td>
                   <td><a href={`#/prepare/${p.id}`}>{p.spec.name}</a></td>
-                  <td className="mut">{describe(p.spec.shape, p.source)}{p.spec.gcode ? ', edited G-code' : ''}</td>
-                  <td>{library!.materials.find((m) => m.id === p.material)?.name ?? '–'}</td>
+                  <td className="mut wide">{describe(p.spec.shape, p.source)}{p.spec.gcode ? ', edited G-code' : ''}</td>
+                  <td className="wide">{library!.materials.find((m) => m.id === p.material)?.name ?? '–'}</td>
                   <td className="mut n">{day(p.changed)}</td>
-                  <td className="mut n">{last ? day(last.started) : 'Never'}</td>
+                  <td className="mut n wide">{last ? day(last.started) : 'Never'}</td>
                   <td className="r">
                       <button className="ib" aria-label={`Delete ${p.spec.name}`} onClick={(e) => { e.stopPropagation(); setDeleting(p); }}><Icon path={mdiDelete} /></button>
                   </td>

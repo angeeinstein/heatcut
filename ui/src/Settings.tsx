@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  mdiArrowAll, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiPlus,
+  mdiArrowAll, mdiArrowLeft, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiPlus,
   mdiThemeLightDark, mdiUpdate,
 } from '@mdi/js';
 import { ActionDialog } from './ActionDialog';
@@ -29,7 +29,7 @@ export function Settings({ section }: { section: string }) {
   const id = SECTIONS[section] ? section : 'connection';
   const [name, , about, content] = SECTIONS[id]!;
   return (
-    <div className="sets">
+    <div className={`sets ${SECTIONS[section] ? 'open' : ''}`}>
       <section className="panel" aria-label="Settings sections">
         <header className="ph"><Icon path={mdiCogs} /><h2>Settings</h2></header>
         <div style={{ marginTop: -1 }}>
@@ -41,7 +41,10 @@ export function Settings({ section }: { section: string }) {
         </div>
       </section>
       <section className="panel" aria-label={name} style={{ maxWidth: 860 }}>
-        <header className="ph" style={{ paddingLeft: 16 }}><h2>{name}</h2></header>
+        <header className="ph">
+          <button className="ib back" aria-label="All settings" onClick={() => go('settings')}><Icon path={mdiArrowLeft} /></button>
+          <h2>{name}</h2>
+        </header>
         <p className="mut" style={{ padding: '12px 16px' }}>{about}</p>
         <div key={id}>{content()}</div>
       </section>

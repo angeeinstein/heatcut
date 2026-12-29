@@ -1,13 +1,13 @@
 // Panels about the machine that several pages share.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiChevronUp, mdiCubeScan, mdiFlash, mdiGamepad, mdiHome,
 } from '@mdi/js';
 import type { Axis, MachineState } from './api';
-import { AXES, post } from './api';
+import { AXES, post, put, remove } from './api';
 import { MachineView } from './MachineView';
 import { Field, Icon, NumberField, Panel, Seg, toNumber } from './parts';
-import { moveTo, run, startHold, stopHold, useStore } from './store';
+import { moveTo, run, startHold, stopHold, useStore, watchFoam } from './store';
 
 export const AXIS_NAMES: Record<Axis, string> = { left_x: 'Left x', left_z: 'Left z', right_x: 'Right x', right_z: 'Right z' };
 export const JOB_STATES: readonly MachineState[] = ['running', 'pausing', 'paused', 'resuming'];
@@ -47,6 +47,11 @@ export function MachinePanel({ low }: { low?: boolean }) {
   const job = useStore((s) => s.job);
   const allowed = useStore((s) => s.info?.params['wire.max_extension']?.value);
   const unknown = machine?.state === 'not_homed';
+  const foam = useStore((s) => s.foam);
+  const simulated = useStore((s) => s.live?.target === 'simulator' && !!s.live.machine);
+  const [lifted, setLifted] = useState(false);
+  useEffect(watchFoam, []);
+  useEffect(() => { if (progress) setLifted(false); }, [!!progress]);
   return (
     <Panel
       id="machine" icon={mdiCubeScan} title="Machine"
@@ -54,8 +59,10 @@ export function MachinePanel({ low }: { low?: boolean }) {
     >
       <MachineView
         className={low ? 'low' : ''} position={machine?.position ?? null} hot={(machine?.heater.commanded_power ?? 0) > 0}
-        job={progress || finished ? job : null} done={progress?.time_done ?? (finished ? Infinity : 0)}
+        job={progress || finished || foam ? job : null} done={progress?.time_done ?? (finished ? Infinity : 0)}
+        foam={foam} lifted={lifted} focus={!!progress}
       />
+      {simulated && <SimulatorBar cutting={!!progress} lifted={lifted} onLift={job && foam?.pieces.some((piece) => !piece.on_table) ? setLifted : null} />}
       <div className={`g4 pad bt n ${unknown ? 'unknown' : ''}`}>
         {AXES.map((axis) => (
           <div className="mut" key={axis}>
@@ -66,6 +73,25 @@ export function MachinePanel({ low }: { low?: boolean }) {
       </div>
       {unknown && <p className="mut small" style={{ textAlign: 'center', padding: '0 12px 12px' }}>The positions are unknown until the machine is homed.</p>}
     </Panel>
+  );
+}
+
+const FACTORS = [[1, '1×'], [5, '5×'], [20, '20×']] as const;
+
+/** What only a simulated machine can do. */
+function SimulatorBar({ cutting, lifted, onLift }: { cutting: boolean; lifted: boolean; onLift: ((lifted: boolean) => void) | null }) {
+  const factor = useStore((s) => s.live?.time_factor ?? 1);
+  const foam = useStore((s) => s.foam);
+  return (
+    <div className="row wrap pad bt">
+      <span className="mut">Simulated time</span>
+      <div style={{ width: 168 }}>
+        <Seg label="Speed of simulated time" value={factor} options={FACTORS as readonly (readonly [number, string])[]} onChange={(value) => run(() => put('/simulator/time-factor', { value }))} />
+      </div>
+      <span className="sp" />
+      {foam && !cutting && <button className="btn" onClick={() => { onLift?.(false); void run(() => remove('/simulator/foam')); }}>Clear table</button>}
+      {foam && onLift && !cutting && <button className="btn" aria-pressed={lifted} onClick={() => onLift(!lifted)}>{lifted ? 'Put part back' : 'Lift part out'}</button>}
+    </div>
   );
 }
 
@@ -149,7 +175,7 @@ export function PositionForm() {
 
 export function HomeButton() {
   const canHome = useStore((s) => ['idle', 'not_homed'].includes(s.live?.machine?.state ?? '') && s.live!.action === null);
-  return <button className="btn" disabled={!canHome} onClick={() => run(() => post('/home'))}><Icon path={mdiHome} />Home all</button>;
+  return <button className="btn" title="Home all axes" disabled={!canHome} onClick={() => run(() => post('/home'))}><Icon path={mdiHome} />Home</button>;
 }
 
 const HOLD = 0;

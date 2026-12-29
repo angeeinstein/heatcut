@@ -76,7 +76,8 @@ uv run heatcut
 ```
 
 Then open http://localhost:8000. Homing takes a minute or two, like on a real machine. The
-simulator's own view (Settings > Connection > Open in a new tab) can speed up time and cause faults.
+Dashboard shows the simulated foam and can speed up simulated time. The simulator's own view
+(Settings > Connection > Open in a new tab) can also cause faults.
 
 | Variable | Default | Meaning |
 |---|---|---|
