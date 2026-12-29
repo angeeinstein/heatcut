@@ -179,7 +179,10 @@ function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; b
       ];
   return (
     <section className="panel" aria-label="Checks">
-      <header className="ph"><Icon path={mdiShieldCheckOutline} /><h2>Checks</h2></header>
+      <header className="ph">
+        <Icon path={mdiShieldCheckOutline} /><h2>Checks</h2><span className="sp" />
+        {props.busy && !error && <span className="mut small" role="status" style={{ paddingRight: 12 }}>Working out the cut…</span>}
+      </header>
       <div style={{ marginTop: -1 }}>
         {(job || error) && lines.map(([icon, tone, text]) => (
           <div className="li" style={{ minHeight: 42 }} key={text} role={tone === 'er' ? 'alert' : undefined}>
