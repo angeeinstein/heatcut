@@ -196,6 +196,48 @@ def test_the_slit_to_a_hole_begins_where_asked(
     assert np.allclose(np.array(moved.slits[0].left) - shift, slit.left, atol=0.01)
 
 
+@pytest.mark.parametrize("name", ["box", "tapered_wing", "letter"])
+def test_bows_keep_corners_sharp(name: str, machine: MachineConfig, files: Path) -> None:
+    def corner_error(bow: float) -> float:
+        asked = request(step(name, wire_axis=(0, 1, 0)), corner_bow=bow, cutting={"kerf": 0.72})
+        result = slice_part(asked, machine, files)
+        assert result.ok and not any(c.id == "corners" for c in result.checks)
+        for path in (result.path_left, result.path_right):
+            assert min(z for _, z in path) > 0
+            assert max(z for _, z in path) < result.block.height
+        target = wanted(result, 0)
+        piece = cut(asked, result, machine, material="xps").piece_like("left", target)
+        assert piece is not None
+        tips = shapely.points(shapely.get_coordinates(target.simplify(3)))
+        return float(np.max(shapely.distance(tips, piece)))
+
+    follows, bows = corner_error(0), corner_error(5)
+    assert follows > 0.06
+    assert bows < 0.03
+
+
+def test_bows_stay_out_of_the_part_and_in_the_block(machine: MachineConfig, files: Path) -> None:
+    shape = step("letter", wire_axis=(0, 1, 0))
+    tight = {"x": 300, "length": 111, "height": 91, "width": 200}
+    result = slice_part(request(shape, corner_bow=20, block=tight), machine, files)
+    assert result.ok
+    assert any(c.id == "corners" and c.level == "warning" for c in result.checks)
+    # Between the bars of the H there is little room, so the bows there get smaller.
+    result = slice_part(request(shape, corner_bow=20), machine, files)
+    assert result.ok, result.checks
+    path = shapely.LineString(result.path_left)
+    assert path.distance(wanted(result, 0)) > 0.45 * KERF
+    assert cut(request(shape), result, machine, kerf=KERF).piece_like("left", wanted(result, 0))
+
+
+def test_bows_with_holes_and_chosen_entries(machine: MachineConfig, files: Path) -> None:
+    ways = {"entry": (0, 15), "hole_entries": [{"hole": 1, "start": (50, -15)}]}
+    result = slice_part(request(step("drilled_wing"), corner_bow=5, **ways), machine, files)
+    assert result.ok, result.checks
+    assert len(result.slits) == 1
+    assert result.expected_deviation is not None and result.expected_deviation < 0.3
+
+
 def test_entries_that_do_not_work(machine: MachineConfig, files: Path) -> None:
     def square(x: float, half: float) -> list[tuple[float, float]]:
         return [(x - half, -half), (x + half, -half), (x + half, half), (x - half, half)]

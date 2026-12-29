@@ -139,6 +139,9 @@ class SliceRequest(_Model):
     Seen on the left end, in mm from the middle of the bounding box of all its outlines, so that
     it stays valid when the block or the placement changes.
     """
+    corner_bow: Annotated[float, Field(ge=0, le=30)] = 0
+    """How far the wire runs past a sharp outer corner before it turns in the waste, in mm.
+    0 follows the corner. Where there is no room, the bow is smaller or left out."""
     hole_entries: Annotated[tuple[HoleEntry, ...], Field(max_length=200)] = ()
     """For holes without one, the shortest way is used."""
 

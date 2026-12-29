@@ -2,7 +2,7 @@
 import { useRef } from 'react';
 import { mdiFileUploadOutline } from '@mdi/js';
 import type { Block, Job, JobSpec, StepFile } from './api';
-import { newId, post, put } from './api';
+import { CORNER_BOW, newId, post, put } from './api';
 import { Icon, sketch } from './parts';
 import { go, showError, useStore } from './store';
 
@@ -29,7 +29,7 @@ export async function openStep(file: File): Promise<void> {
       name: file.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Part',
       shape: { kind: 'step', file: content.file, body: best, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
       panel: 0, placement: { x: 0, z: 0 },
-      cutting: { speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0 },
+      cutting: { speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0 }, corner_bow: CORNER_BOW,
     } satisfies Omit<JobSpec, 'block'>;
     // Without an answer the part cannot be cut like this. Prepare then shows why and what can be changed.
     const job = await post<Job>('/job/preview', { ...base, block: null }).catch(() => null);

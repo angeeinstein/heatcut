@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from heatcut.axes import Axis, AxisPosition
@@ -16,6 +16,7 @@ from heatcut.config import MachineConfig
 from heatcut.jobs import CLEARANCE_MM, MIN_WALL_MM, Block, CutMove, Job, JobError, max_wire_power
 from heatcut.limits import check_position
 from heatcut.slicer.contours import Array, Indices, RingPair
+from heatcut.slicer.corners import Bows, Fits
 from heatcut.slicer.kerf import compensate, evened, kerf_at
 from heatcut.slicer.models import (
     Check,
@@ -35,6 +36,8 @@ PATH_TOLERANCE_MM = 0.01
 MAX_DEVIATION_MM = 0.3
 """More than this between the expected part and its target is worth a warning."""
 _MIN_MOVE_MM = 1e-4
+_BOW_WALL_MM = 1.0
+"""Foam between a bow and the outside of the block."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +179,40 @@ def _region(rings: Sequence[Array]) -> BaseGeometry:
     return region
 
 
+def _bow_fits(
+    rings: Sequence[RingPair],
+    block: Block,
+    y: tuple[float, float],
+    width: float,
+    cutting: Cutting,
+    config: MachineConfig,
+) -> Fits:
+    """A bow must stay in the waste, inside the block, and above the table."""
+    parts = [_region([ring.at(t) for ring in rings]) for t in (0.0, 0.5, 1.0)]
+    room = cutting.kerf / 2 + _BOW_WALL_MM
+    low = np.array([block.x + room, room])
+    high = np.array([block.x + block.length - room, block.height - room])
+    beyond = (config.wire.span.value - block.width) / 2
+    travel = config.vertical
+
+    def fits(left: Array, right: Array) -> bool:
+        way = RingPair(left, right)
+        for place in (0.0, block.width):
+            face = way.at((place - y[0]) / width)
+            if np.any(face < low) or np.any(face > high):
+                return False
+        for place in (-beyond, block.width + beyond):
+            z = way.at((place - y[0]) / width)[:, 1]
+            if z.min() < travel.min_position.value or z.max() > travel.max_position.value:
+                return False
+        return all(
+            part.distance(LineString(way.at(t))) > 0.45 * cutting.kerf
+            for t, part in zip((0.0, 0.5, 1.0), parts, strict=True)
+        )
+
+    return fits
+
+
 def _moved(point: Point, by: Array) -> Point:
     return point[0] + float(by[0]), point[1] + float(by[1])
 
@@ -216,14 +253,22 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
     margin = MIN_WALL_MM + cutting.kerf / 2
     foam = on_foam(panel.rings)
     low, high = _bounds([side for r in foam for side in (r.left, r.right)])
+    around = np.full(2, margin)
+    if request.corner_bow:
+        anywhere = Bows(request.corner_bow, lambda left, right: True)
+        reach = [compensate(ring, panel.width, cutting, anywhere)[0] for ring in panel.rings]
+        path = on_foam([ring for ring in reach if ring])
+        path_low, path_high = _bounds([side for r in path for side in (r.left, r.right)])
+        room = cutting.kerf / 2 + _BOW_WALL_MM + 0.1
+        around = np.maximum(around, np.maximum(low - path_low, path_high - high) + room)
     # Beyond a tapered part the wire goes lower than the part itself, but not into the table.
     beyond = (config.wire.span.value - panel.width) / 2 / panel.width
     lowest = min(float(np.min(r.at(t)[:, 1])) for r in panel.rings for t in (-beyond, 1 + beyond))
     lift = config.vertical.min_position.value + cutting.kerf + 1 - lowest
     smallest = Block(
         x=math.ceil(CLEARANCE_MM + config.horizontal.min_position.value),
-        length=math.ceil(high[0] - low[0] + 2 * margin),
-        height=math.ceil(high[1] + max(margin - low[1], lift) + margin),
+        length=math.ceil(high[0] - low[0] + 2 * around[0]),
+        height=math.ceil(high[1] + max(around[1] - low[1], lift) + around[1]),
         width=width,
     )
     block = request.block
@@ -304,7 +349,21 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         level="warning",
     )
 
-    paths = [compensate(ring, panel.width, cutting) for ring in rings]
+    paths, without_bow = [], 0
+    bows = Bows(request.corner_bow, _bow_fits(rings, block, y, panel.width, cutting, config))
+    for ring in rings:
+        found, missing = compensate(
+            ring, panel.width, cutting, bows if request.corner_bow else None
+        )
+        paths.append(found)
+        without_bow += missing
+    check(
+        "corners",
+        without_bow > 0,
+        f"{without_bow} sharp {'corner has' if without_bow == 1 else 'corners have'} no room "
+        "for a bow in the waste. A larger block or a smaller bow helps.",
+        level="warning",
+    )
     lost = sum(path is None for path in paths)
     check(
         "details",

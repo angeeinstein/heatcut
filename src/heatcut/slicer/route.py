@@ -83,7 +83,7 @@ def _sides(a: RingPair, b: RingPair) -> tuple[tuple[Array, Array], tuple[Array, 
 
 def _connections(a: RingPair, b: RingPair) -> list[tuple[float, int, int]]:
     """The best connections between two outlines: short, and alike at both ends."""
-    at_a, at_b = _some(len(a.left)), _some(len(b.left))
+    at_a, at_b = (r.beside_part[_some(len(r.beside_part))] for r in (a, b))
     ways = [q[at_b][None, :, :] - p[at_a][:, None, :] for p, q in _sides(a, b)]
     lengths = [np.linalg.norm(way, axis=2) for way in ways]
     # If the ends go different ways, the middle of the wire hardly moves and melts a wide hole.
@@ -107,12 +107,19 @@ def _dense(ring: RingPair) -> RingPair:
     left, right = (
         np.column_stack([np.interp(index, whole, side[:, k]) for k in (0, 1)]) for side in ends
     )
-    return RingPair(left, right, ring.hole)
+    if ring.bow is None:
+        return RingPair(left, right, ring.hole)
+    # Between two points of a bow there is only bow.
+    before = np.floor(index).astype(int)
+    whole_bow = np.append(ring.bow, ring.bow[0])
+    bow = whole_bow[before] | ((index > before) & whole_bow[before + 1])
+    return RingPair(left, right, ring.hole, bow)
 
 
 def _closest(ring: RingPair, point: Point) -> tuple[float, int]:
-    distance = np.hypot(*(ring.left - point).T)
-    return float(np.min(distance)), int(np.argmin(distance))
+    beside = ring.beside_part
+    distance = np.hypot(*(ring.left[beside] - point).T)
+    return float(np.min(distance)), int(beside[np.argmin(distance)])
 
 
 def plan_route(
@@ -130,7 +137,7 @@ def plan_route(
     # Both sides of each line, so that a connection may touch the outline it starts from.
     borders = [
         [
-            [Polygon(ring.at(t)).buffer(side).boundary for side in (-0.01, 0.01)]
+            [Polygon(ring.at(t)[ring.beside_part]).buffer(side).boundary for side in (-0.01, 0.01)]
             for t in (0.0, 0.5, 1.0)
         ]
         for ring in rings
@@ -182,11 +189,12 @@ def plan_route(
         if chosen[i][0] != parent:
             return []
         a = chosen[i][1]
+        beside = set(rings[i].beside_part.tolist())
         moves = [q - p[a] for p, q in _sides(rings[parent], rings[i])]
         distance = np.maximum(*(np.hypot(*move.T) for move in moves)) + np.hypot(
             *(moves[0] - moves[1]).T
         )
-        return [(float(d), parent, a, b) for b, d in enumerate(distance)]
+        return [(float(d), parent, a, b) for b, d in enumerate(distance) if b in beside]
 
     root = _Node(first, at)
     placed = {first: root}

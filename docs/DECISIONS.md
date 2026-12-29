@@ -210,3 +210,11 @@ same way. Whether the part comes out right is not checked. The text belongs to t
 shape and settings are locked until the edits are discarded, because the two would no longer
 match. The first two moves must lift the wire and go to the start, since nobody knows where the
 wire is when a cut begins.
+
+## 2026-12-29: Bows in the waste keep sharp corners sharp
+
+Owner's idea. At sharp outer corners the wire runs on into the waste, turns in a small bow and
+comes back in line with the next edge, so it passes the corner straight and at full speed. In the
+simulator's uncalibrated physics the error at the corners of a box falls from 0.07 to 0.01 mm. It
+needs a larger block and a little more time. New projects use 5 mm, existing ones stay as they
+were. Inner corners are not changed, because a bow there would cut into the part.

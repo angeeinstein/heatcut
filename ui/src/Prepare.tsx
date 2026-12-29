@@ -156,6 +156,7 @@ function Editor({ project }: { project: Project }) {
                 label="Less power if slow" unit="%" value={Math.round((cutting.power_follows_speed ?? 0) * 100)}
                 onChange={(percent) => changeCutting({ power_follows_speed: percent / 100 })}
               />
+              <NumberField label="Bow at corners" unit="mm" value={spec.corner_bow ?? 0} onChange={(corner_bow) => change({ corner_bow })} />
             </div>
             {material && <Differs material={material} spec={spec} onUse={() => changeCutting(cuttingOf(material))} />}
           </fieldset>

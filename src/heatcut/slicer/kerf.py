@@ -10,10 +10,12 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import numpy.typing as npt
 import shapely
 from shapely.geometry import LinearRing, Polygon
 
-from heatcut.slicer.contours import Array, RingPair, signed_area
+from heatcut.slicer.contours import Array, Indices, RingPair, signed_area
+from heatcut.slicer.corners import BOW_POINTS, SHARP, Bows, Corner, fitting_bow
 from heatcut.slicer.models import Cutting
 
 SLOWEST_SHARE = 0.15
@@ -97,8 +99,20 @@ def _needs_arc(before: Array, after: Array) -> int:
     return math.ceil(angle / _ARC_STEP) + 1
 
 
-def _with_room_for_arcs(left: Array, right: Array) -> tuple[Array, Array]:
-    """Repeat points where the wire has to go around a sharp corner."""
+def _sharp_corners(left: Array, right: Array) -> npt.NDArray[np.bool_]:
+    """Points where the part has a sharp outer corner at both ends."""
+    sharp = np.ones(len(left), dtype=bool)
+    for ring in (left, right):
+        steps = _steps(ring)
+        before = np.roll(steps, 1, axis=0)
+        cross = before[:, 0] * steps[:, 1] - before[:, 1] * steps[:, 0]
+        sharp &= np.arctan2(cross, np.sum(before * steps, axis=1)) > SHARP
+        sharp &= (_length(steps) > 1e-6) & (_length(before) > 1e-6)
+    return sharp
+
+
+def _with_room_for_arcs(left: Array, right: Array) -> Indices:
+    """Indices with repeats where the wire has to go around a sharp corner."""
     repeats = np.ones(len(left), dtype=int)
     for ring in (left, right):
         runs = _runs(ring)
@@ -112,21 +126,22 @@ def _with_room_for_arcs(left: Array, right: Array) -> tuple[Array, Array]:
             )
             if needed > len(run):
                 repeats[run[0]] = max(repeats[run[0]], needed - len(run) + 1)
-    return np.repeat(left, repeats, axis=0), np.repeat(right, repeats, axis=0)
+    return np.repeat(np.arange(len(left)), repeats)
 
 
 def _shift(
     ring: Array, other: Array, sign: float, width: float, radius: Array
-) -> tuple[Array, Array]:
+) -> tuple[Array, Array, dict[int, Corner]]:
     """New points on one end, and the distance each should have from the finished surface.
 
-    `radius` is half the gap for each step.
+    `radius` is half the gap for each step. Also returns every corner, by its first index.
     """
     runs = _runs(ring)
     lean = (other - ring) * sign / width
     result, distance = ring.copy(), np.zeros(len(ring))
     n = len(runs)
     normals, shifts = [], []
+    corners = {}
     for k in range(n):
         i, j = runs[k][-1], runs[(k + 1) % n][0]
         normal = _normal(ring[j] - ring[i])
@@ -138,6 +153,7 @@ def _shift(
         cross = float(n1[0] * n2[1] - n1[1] * n2[0])
         angle = math.atan2(cross, float(n1 @ n2))
         distance[run] = min(d1, d2)
+        corners[run[0]] = Corner(ring[run[0]], n1, n2, d1, d2)
         if _needs_arc(n1, n2) > 1:
             start = math.atan2(n1[1], n1[0])
             for m, i in enumerate(run):
@@ -155,11 +171,16 @@ def _shift(
             limit = 20 * max(d1, d2, 1e-9)
             size = math.hypot(*move)
             result[run] = ring[run] + move * min(1.0, limit / max(size, 1e-12))
-    return result, distance
+    return result, distance, corners
 
 
-def compensate(pair: RingPair, width: float, cutting: Cutting) -> RingPair | None:
-    """Path of the wire around one outline. None if the gap is wider than a whole hole."""
+def compensate(
+    pair: RingPair, width: float, cutting: Cutting, bows: Bows | None = None
+) -> tuple[RingPair | None, int]:
+    """Path of the wire around one outline, None if the gap is wider than a whole hole.
+
+    Also returns the number of sharp corners without room for a bow.
+    """
     left, right = pair.left, pair.right
     middle = pair.at(0.5)
     # The material must be to the left of the direction of travel.
@@ -168,13 +189,17 @@ def compensate(pair: RingPair, width: float, cutting: Cutting) -> RingPair | Non
     moving = (_length(_steps(left)) > 1e-6) | (_length(_steps(right)) > 1e-6)
     left, right = left[moving], right[moving]
     if cutting.kerf == 0 or len(left) < 3:
-        return RingPair(left, right, pair.hole)
-    left, right = _with_room_for_arcs(left, right)
+        return RingPair(left, right, pair.hole), 0
+    sharp = _sharp_corners(left, right) if bows else np.zeros(len(left), dtype=bool)
+    index = np.repeat(np.arange(len(left)), np.where(sharp, BOW_POINTS, 1))
+    left, right, sharp = left[index], right[index], sharp[index]
+    index = _with_room_for_arcs(left, right)
+    left, right, sharp = left[index], right[index], sharp[index]
     faster = np.maximum(_length(_steps(left)), _length(_steps(right)))
     share_left, share_right = speed_shares(left, right, faster)
     radii = [kerf_at(cutting, share) / 2 for share in (share_left, share_right)]
-    new_left, from_left = _shift(left, right, 1, width, radii[0])
-    new_right, from_right = _shift(right, left, -1, width, radii[1])
+    new_left, from_left, corners_left = _shift(left, right, 1, width, radii[0])
+    new_right, from_right, corners_right = _shift(right, left, -1, width, radii[1])
 
     # In inner corners and narrow places the shifted path runs back over itself. Those points
     # come too close to the finished surface and are left out.
@@ -186,6 +211,20 @@ def compensate(pair: RingPair, width: float, cutting: Cutting) -> RingPair | Non
         inside = np.asarray(shapely.contains(polygon, points))
         keep &= distance >= wanted * 0.97 - 2e-3
         keep &= inside if pair.hole else ~inside
-    if keep.sum() < 3:
-        return None
-    return RingPair(new_left[keep], new_right[keep], pair.hole)
+
+    in_bow = np.zeros(len(left), dtype=bool)
+    without = 0
+    for i in sorted(corners_left.keys() & corners_right.keys()) if bows else ():
+        run = slice(i, i + BOW_POINTS)
+        if not sharp[i]:
+            continue
+        ends = fitting_bow(corners_left[i], corners_right[i], bows) if bows else None
+        if ends is None:
+            without += 1
+            continue
+        new_left[run], new_right[run] = ends
+        keep[run] = True
+        in_bow[i + 1 : i + BOW_POINTS - 1] = True
+    if (keep & ~in_bow).sum() < 3:
+        return None, without
+    return RingPair(new_left[keep], new_right[keep], pair.hole, in_bow[keep]), without

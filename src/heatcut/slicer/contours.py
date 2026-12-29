@@ -34,6 +34,15 @@ class RingPair:
     left: Array
     right: Array
     hole: bool = False
+    bow: npt.NDArray[np.bool_] | None = None
+    """For a path of the wire: the points that turn in the waste beyond a sharp corner."""
+
+    @property
+    def beside_part(self) -> Indices:
+        """Indices of the points that are not part of such a bow."""
+        if self.bow is None:
+            return np.arange(len(self.left))
+        return np.flatnonzero(~self.bow)
 
     def at(self, t: float) -> Array:
         """The outline between the two ends: 0 is left, 1 is right."""

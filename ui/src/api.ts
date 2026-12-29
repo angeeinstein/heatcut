@@ -107,8 +107,12 @@ export interface JobSpec {
   cutting: Cutting;
   entry?: Point | null; // where the wire first meets the part, from the middle of its left end
   hole_entries?: HoleEntry[]; // the others are chosen automatically
+  corner_bow?: number; // how far the wire runs past a sharp corner before it turns, in mm
   gcode?: string | null; // the program as the user changed it
 }
+
+/** Bow at sharp corners for new projects, in mm. Old ones stay as they are. */
+export const CORNER_BOW = 5;
 
 export interface Ring { left: Point[]; right: Point[]; hole: boolean }
 
