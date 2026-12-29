@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
+import pytest
 from fastapi.testclient import TestClient
 
 from heatcut.axes import AxisPosition
@@ -108,6 +109,9 @@ def test_foam_over_the_view() -> None:
             cutting.advance(1, AxisPosition.square(x, z), 0 if x == 85 else 33, False)
         foam = client.get("/api/foam").json()
         assert [piece["on_table"] for piece in foam["pieces"]] == [True, False]
+        [measured] = foam["measured"]["pieces"]
+        assert measured["at"] == pytest.approx([200, 50], abs=1)
+        assert measured["height"] == pytest.approx(59, abs=0.3)
         assert foam["deviations"]["left"]["too_large"] == 0
         for piece in foam["pieces"]:
             for solid in piece["solids"]:

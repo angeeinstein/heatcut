@@ -61,6 +61,9 @@ given for foam along the whole wire, and converted to the width of the block.
 
 ## Test cuts that would calibrate it
 
+For a single foam, use Test a foam under Materials in HeatCut. It plans the cuts, asks for the
+measurements, and saves settings for the foam, with the lag. To calibrate the simulator itself:
+
 1. Take one block of each foam and move both towers together, straight through it.
 2. Cut at three speeds (for example 1.5, 2.5 and 4 mm/s) with each of two or three powers.
 3. Write down the electrical power (volts times amps) and measure the slot width in the middle.
@@ -69,5 +72,5 @@ given for foam along the whole wire, and converted to the width of the block.
        uv run python -m heatcut.calibration cuts.csv --material xps
 
 It prints how well the model matches and the values to enter. A single cut already helps; six or
-more at different speeds and powers are better. For the lag, note how far the wire trails in a
-fast cut. No program fits that yet.
+more at different speeds and powers are better. The lag of the simulated wire is
+not fitted from this file.

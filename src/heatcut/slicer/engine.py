@@ -14,12 +14,14 @@ from heatcut.jobs import JobError
 from heatcut.slicer.arrange import arrange
 from heatcut.slicer.contours import RingPair
 from heatcut.slicer.ends import plan_ends
+from heatcut.slicer.foam_test import plan_foam_test
 from heatcut.slicer.models import (
     ArrangeRequest,
     BlockPart,
     Body,
     Direction,
     Drawing,
+    FoamTest,
     Mesh,
     PanelInfo,
     Placement,
@@ -200,6 +202,8 @@ def _inspect(solid: Solid) -> Body:
 
 def _panels(shape: SliceShape, files: Path, width: float | None) -> list[Panel]:
     """`width` is for flat shapes, which have none of their own."""
+    if isinstance(shape, FoamTest):
+        raise JobError("The test cut for a foam needs a block of its own.")
     if isinstance(shape, StepPart):
         path = files / shape.file
         _open(path)
@@ -244,6 +248,10 @@ def _all_parts(
 
 def slice_part(request: SliceRequest, config: MachineConfig, files: Path) -> SliceResult:
     """Raises `JobError` if there is nothing to show; otherwise problems are in the checks."""
+    if isinstance(request.shape, FoamTest) and not request.others:
+        if request.block is None:
+            raise JobError("Enter the size of the block.")
+        return plan_foam_test(request, request.shape, config)
     parts, width = _all_parts(request, config, files)
     if len(parts) == 1:
         make = plan_ends if request.cut == "ends" else plan

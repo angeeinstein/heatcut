@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { mdiAirplane, mdiDelete, mdiFileMultipleOutline, mdiFormatText, mdiMagnify, mdiShapeOutline } from '@mdi/js';
-import type { Block, Cutting, Job, JobSpec, Library, Material, Project, Shape } from './api';
+import type { Block, Job, JobSpec, Library, Project, Shape } from './api';
 import { CORNER_BOW, LESS_IF_THIN, newId, post, put, remove } from './api';
 import { Confirm, Icon, Thumbnail, day, describeAll } from './parts';
+import { cuttingOf } from './paces';
 import { FLAT_ROOM, OpenButton, roomy } from './step';
 import { go, run, useStore } from './store';
 
-export type SimpleKind = Exclude<Shape['kind'], 'step' | 'outline'>;
+export type SimpleKind = Exclude<Shape['kind'], 'step' | 'outline' | 'foam_test'>;
 
 export const DEFAULT_SHAPES: { [K in SimpleKind]: Extract<Shape, { kind: K }> } = {
   wing_panel: {
@@ -17,10 +18,6 @@ export const DEFAULT_SHAPES: { [K in SimpleKind]: Extract<Shape, { kind: K }> } 
   circle: { kind: 'circle', diameter: 60 },
   text: { kind: 'text', text: 'HeatCut', font: 'roboto', height: 80, spacing: 3 },
 };
-
-/** Speed, power and melted gap of a material, or of the reference cut. */
-export const cuttingOf = (material: Material | undefined): Cutting =>
-  ({ speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0 });
 
 export async function create(library: Library, shape: Shape, name: string, material = library.materials[0], block?: Block): Promise<void> {
   const spec: JobSpec = {

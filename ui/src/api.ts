@@ -101,11 +101,21 @@ export interface TextShape {
 }
 /** A 2D drawing. Rings inside others are holes. */
 export interface OutlineShape { kind: 'outline'; rings: Point[][]; scale: number; source: string }
+/** The guided test cut: strips, each cut at its own speed and power. */
+export interface FoamTest {
+  kind: 'foam_test';
+  name: string; // of the foam
+  like: string; // the known foam that it was planned from
+  thickness: number; // of the strips, if nothing melted
+  strips: { speed: number; power: number }[];
+  slit: { speed: number; power: number } | null; // ends in the foam, and shows how far the wire trails
+}
 export type Shape =
   | StepShape
   | WingShape
   | TextShape
   | OutlineShape
+  | FoamTest
   | { kind: 'rectangle'; length: number; height: number }
   | { kind: 'circle'; diameter: number };
 
@@ -116,6 +126,7 @@ export interface Cutting {
   speed: number;
   power: number;
   kerf: number;
+  lag?: number; // how far the wire trails, in mm
   power_follows_speed?: number; // 0 to 1: less power where the wire is slower
   less_power_if_thin?: number; // 0 to 0.5: less power where the part is thin
 }
@@ -169,6 +180,7 @@ export interface Foam {
   block: Block | null;
   pieces: { on_table: boolean; solids: { y0: number; y1: number; a: Point[][]; b: Point[][] }[] }[];
   deviations: Record<string, { too_large: number; too_small: number; mean: number }> | null;
+  measured: { pieces: { at: Point; height: number }[]; slits: Point[] } | null; // as with calipers; slits: at the side, in the middle
 }
 
 interface Panel { width: number; starts_at: number; deviation: number }
@@ -213,7 +225,18 @@ export interface Connection {
   port: number;
 }
 
-export interface Material { id: string; name: string; speed: number; power: number; kerf: number; note: string }
+export interface Setting { speed: number; power: number; kerf: number; lag: number }
+/** Its own values are the normal setting. */
+export interface Material extends Setting {
+  id: string;
+  name: string;
+  careful: Setting | null; // null: the server fills in an estimate
+  fast: Setting | null;
+  photo: string; // data URL, or empty
+  note: string;
+}
+/** What a test cut says about a foam. */
+export interface FoamResult { careful: Setting; normal: Setting; fast: Setting; lag_known: boolean; warning: string }
 export interface Project { id: string; spec: JobSpec; material: string | null; source: string; sketch: Point[]; changed: number }
 export interface QuickAction { id: string; name: string; lines: string[] }
 export interface CutRecord {

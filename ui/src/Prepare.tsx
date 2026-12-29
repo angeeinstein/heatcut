@@ -4,15 +4,17 @@ import {
   mdiAlertOutline, mdiAirplane, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
   mdiShieldCheckOutline, mdiVectorPolyline,
 } from '@mdi/js';
-import type { BlockPart, Job, JobSpec, Material, Placement, Position, Project } from './api';
+import type { BlockPart, FoamTest, Job, JobSpec, Placement, Position, Project, Shape } from './api';
 import { AXES, partsOf, post, put } from './api';
 import { CutDialog, reasonNotReady } from './CutDialog';
+import { FoamTestEditor } from './FoamTest';
 import { LayoutView } from './Layout';
 import { MachineView } from './MachineView';
 import { Confirm, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
 import { PartsPanel, PlacementFields, arrange } from './BlockParts';
+import { DEFAULT_SHAPES, type SimpleKind, NewButtons } from './Projects';
+import { PaceChoice, Photo, cuttingOf, paceOf } from './paces';
 import { BlocksPanel, FoamFields, type CutKind } from './Blocks';
-import { DEFAULT_SHAPES, type SimpleKind, NewButtons, cuttingOf } from './Projects';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
@@ -33,6 +35,7 @@ export function Prepare({ id }: { id: string }) {
   const project = projects?.find((p) => p.id === wanted);
   useEffect(() => { if (project) localStorage.setItem(LAST, project.id); }, [project]);
   if (!projects) return null;
+  if (project?.spec.shape.kind === 'foam_test') return <FoamTestEditor key={project.id} project={project} test={project.spec.shape} />;
   if (project) return <Editor key={project.id} project={project} />;
   return (
     <section className="panel" aria-label="Prepare">
@@ -42,7 +45,7 @@ export function Prepare({ id }: { id: string }) {
   );
 }
 
-type View = 'shape' | 'layout' | 'entry' | 'cut' | 'code';
+export type View = 'shape' | 'layout' | 'entry' | 'cut' | 'code';
 
 function Editor({ project }: { project: Project }) {
   const [spec, setSpec] = useState(project.spec);
@@ -118,7 +121,7 @@ function Editor({ project }: { project: Project }) {
   const changeBlock = (changes: Partial<JobSpec['block']>) => setSpec((s) => ({ ...s, block: { ...s.block, ...changes } }));
   const changeCutting = (changes: Partial<JobSpec['cutting']>) => setSpec((s) => ({ ...s, cutting: { ...s.cutting, ...changes } }));
   const { block, cutting } = spec;
-  const { shape } = part;
+  const shape = part.shape as Exclude<Shape, FoamTest>; // a test cut has a page of its own
   const single = parts.length === 1;
   /** Changes that need another block, which is made to fit. */
   const refit = async (changes: Partial<JobSpec>) => {
@@ -215,23 +218,28 @@ function Editor({ project }: { project: Project }) {
         <section className="panel" aria-label="Cutting">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Cutting</h2></header>
           <fieldset className="pad stack" disabled={edited}>
-            <label className="fd">
+            <div className="row">
+            <Photo material={material} />
+            <label className="fd" style={{ flex: 1 }}>
               <span>Material</span>
               <select
                 value={materialId ?? ''} onChange={(e) => {
                   const chosen = materials.find((m) => m.id === e.target.value);
                   setMaterialId(chosen?.id ?? null);
-                  if (chosen) changeCutting(cuttingOf(chosen));
+                  if (chosen) changeCutting(cuttingOf(chosen, (material && paceOf(material, cutting)) ?? 'normal'));
                 }}
               >
                 {!material && <option value="">None</option>}
                 {materials.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
             </label>
+            </div>
+            {material && <PaceChoice material={material} cutting={cutting} onChange={changeCutting} />}
             <div className="g2" style={{ gap: '14px 10px' }}>
               <NumberField label="Speed" unit="mm/s" value={cutting.speed} onChange={(speed) => changeCutting({ speed })} />
               <NumberField label="Wire power" unit="W" value={cutting.power} onChange={(power) => changeCutting({ power })} />
               <NumberField label="Melted gap" unit="mm" value={cutting.kerf} onChange={(kerf) => changeCutting({ kerf })} />
+              <NumberField label="Wire lag" unit="mm" value={cutting.lag ?? 0} onChange={(lag) => changeCutting({ lag })} />
               <NumberField
                 label="Less power if slow" unit="%" value={Math.round((cutting.power_follows_speed ?? 0) * 100)}
                 onChange={(percent) => changeCutting({ power_follows_speed: percent / 100 })}
@@ -251,7 +259,6 @@ function Editor({ project }: { project: Project }) {
               </select>
             </label>
             <div className="mut small">The order and the lower power in thin places are not tested on a real machine yet.</div>
-            {material && <Differs material={material} spec={spec} onUse={() => changeCutting(cuttingOf(material))} />}
           </fieldset>
         </section>
         <Checks spec={spec} job={job} error={error} busy={checked !== spec} />
@@ -280,22 +287,11 @@ function Editor({ project }: { project: Project }) {
 /** Whether only the place differs, not how the part is turned. */
 const samePose = (a: Placement, b: Placement) => (a.turn ?? 0) === (b.turn ?? 0) && !a.flip === !b.flip && !a.mirror === !b.mirror;
 
-function Differs({ material, spec, onUse }: { material: Material; spec: JobSpec; onUse: () => void }) {
-  const { speed, power, kerf } = spec.cutting;
-  if (material.speed === speed && material.power === power && material.kerf === kerf) return null;
-  return (
-    <div className="row mut small">
-      <span style={{ flex: 1 }}>{material.name} is set to {material.speed} mm/s, {material.power} W and {material.kerf} mm.</span>
-      <button className="btn txt" onClick={onUse}>Use</button>
-    </div>
-  );
-}
-
 function stretch(p: Position, span: number): number {
   return Math.hypot(span, p.right_x - p.left_x, p.right_z - p.left_z) - span;
 }
 
-function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; busy: boolean }) {
+export function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; busy: boolean }) {
   const { job, error, spec } = props;
   const state = useStore((s) => s.live?.machine?.state);
   const params = useStore((s) => s.info?.params);
@@ -313,9 +309,9 @@ function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; b
           [mdiCheckCircleOutline, 'ok', `Wire stretch up to ${most.toFixed(1)} of ${params?.['wire.max_extension']?.value ?? '–'} mm`],
           [mdiInformationOutline, 'mut', `Cutting time about ${job ? duration(job.cutting_time) : '–'}`],
         ] as [string, string, string][] : []),
-        spec.gcode ? [mdiAlertOutline, 'heat', 'The G-code was edited by hand. HeatCut cannot tell whether the part comes out right'] : spec.cutting.kerf > 0
+        ...(spec.shape.kind === 'foam_test' ? [] : [spec.gcode ? [mdiAlertOutline, 'heat', 'The G-code was edited by hand. HeatCut cannot tell whether the part comes out right'] : spec.cutting.kerf > 0
           ? [mdiInformationOutline, 'mut', job?.expected_deviation != null ? `The part should be within ${Math.max(0.1, job.expected_deviation).toFixed(1)} mm of its shape, if the melted gap is right` : 'The melted gap is made up for']
-          : [mdiAlertOutline, 'heat', 'The part gets smaller by the melted gap. Enter its width to make up for it'],
+          : [mdiAlertOutline, 'heat', 'The part gets smaller by the melted gap. Enter its width to make up for it']] as [string, string, string][]),
         machine ? [mdiAlertOutline, 'heat', machine] : [mdiCheckCircleOutline, 'ok', 'The machine is ready'],
       ];
   return (
@@ -336,7 +332,7 @@ function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; b
 }
 
 /** Stays below the preview, so that starting the cut never needs scrolling. */
-function CutBar({ job, error, busy, onCut }: { job: Job | null; error: string | null; busy: boolean; onCut: () => void }) {
+export function CutBar({ job, error, busy, onCut }: { job: Job | null; error: string | null; busy: boolean; onCut: () => void }) {
   const machine = reasonNotReady(useStore((s) => s.live?.machine?.state));
   const problem = error ?? job?.checks.find((check) => check.level === 'error')?.text;
   const warnings = job?.checks.filter((check) => check.level === 'warning').length ?? 0;
@@ -362,7 +358,10 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; onEdit: () => void; children: ReactNode; active: number; onActive: (part: number) => void; onMove: (part: number, to: Partial<Placement>) => void } & Omit<EntryProps, 'spec' | 'job'>) {
+const VIEWS: readonly (readonly [View, string])[] = [['shape', 'Shape'], ['layout', 'Layout'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']];
+const ignore = () => {};
+
+export function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; views?: View[]; onEdit?: () => void; children: ReactNode; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
   const { job, view } = props;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -403,12 +402,12 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
       <header className="ph">
         <Icon path={mdiCubeScan} className="hs" /><h2 className="hs">Preview</h2><span className="sp hs" />
         <div className="views">
-          <Seg label="View" value={view} onChange={props.setView} options={([['shape', 'Shape'], ['layout', 'Layout'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']] as const).filter(([id]) => props.spec.cut !== 'ends' || (id !== 'entry' && id !== 'layout'))} />
+          <Seg label="View" value={view} onChange={props.setView} options={VIEWS.filter(([name]) => (!props.views || props.views.includes(name)) && (props.spec.cut !== 'ends' || (name !== 'entry' && name !== 'layout')))} />
         </div>
       </header>
       {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
-        : view === 'layout' ? <LayoutView spec={props.spec} job={job} active={props.active} onActive={props.onActive} onMove={props.onMove} />
-        : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked} onPick={props.onPick} onChange={props.onChange} /> : (
+        : view === 'layout' ? <LayoutView spec={props.spec} job={job} active={props.active ?? 0} onActive={props.onActive ?? ignore} onMove={props.onMove ?? ignore} />
+        : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked ?? null} onPick={props.onPick ?? ignore} onChange={props.onChange ?? ignore} /> : (
         <MachineView
           className={view === 'cut' ? 'tall less' : 'tall'} focus solid={view === 'shape'} job={job} hot instant
           position={view === 'cut' ? at?.position ?? null : null} done={view === 'cut' ? time : 0}
@@ -436,7 +435,7 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
   );
 }
 
-function Code({ spec, ready, onEdit }: { spec: JobSpec; ready: boolean; onEdit: () => void }) {
+function Code({ spec, ready, onEdit }: { spec: JobSpec; ready: boolean; onEdit?: () => void }) {
   const [code, setCode] = useState('');
   useEffect(() => {
     if (ready || spec.gcode) void run(async () => setCode(await programOf(spec)));
@@ -453,7 +452,7 @@ function Code({ spec, ready, onEdit }: { spec: JobSpec; ready: boolean; onEdit: 
       <div className="row pad bt">
         <span className="mut">{spec.gcode ? 'Edited by hand.' : 'Made from the shape.'}</span><span className="sp" />
         {!TOUCHSCREEN && <button className="btn" disabled={!code} onClick={download}>Download</button>}
-        <button className="btn" disabled={!code || (!ready && !spec.gcode)} onClick={onEdit}><Icon path={mdiPencil} />Edit</button>
+        {onEdit && <button className="btn" disabled={!code || (!ready && !spec.gcode)} onClick={onEdit}><Icon path={mdiPencil} />Edit</button>}
       </div>
     </>
   );

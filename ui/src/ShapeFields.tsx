@@ -10,6 +10,7 @@ import { run, showError } from './store';
 type Set<T> = (changes: Partial<T>) => void;
 
 export function ShapeFields({ shape, onChange }: { shape: Exclude<Shape, StepShape>; onChange: (shape: Shape) => void }) {
+  if (shape.kind === 'foam_test') return null;
   if (shape.kind === 'circle') {
     return <NumberField label="Diameter" unit="mm" value={shape.diameter} onChange={(diameter) => onChange({ ...shape, diameter })} />;
   }

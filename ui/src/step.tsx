@@ -5,6 +5,7 @@ import { CORNER_BOW, LESS_IF_THIN, newId, post, put } from './api';
 import { pickFile } from './files';
 import { Icon, sketch } from './parts';
 import { readDrawing } from './BlockParts';
+import { cuttingOf } from './paces';
 import { go, showError, useStore } from './store';
 
 const up = (value: number, step: number) => Number((Math.ceil(value / step - 1e-9) * step).toFixed(3));
@@ -48,7 +49,7 @@ export async function openFile(file: File): Promise<void> {
       name: file.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Part',
       shape,
       panel: 0, placement: { x: 0, z: 0 },
-      cutting: { speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0, less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
+      cutting: { ...cuttingOf(material), less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
     } satisfies Omit<JobSpec, 'block'>;
     // Without an answer the part cannot be cut like this. Prepare then shows why and what can be changed.
     const job = await post<Job>('/job/preview', { ...base, block: flat ? FLAT_ROOM : null }).catch(() => null);

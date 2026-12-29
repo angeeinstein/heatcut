@@ -30,9 +30,11 @@ from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
 from heatcut.config import iter_params
 from heatcut.edited import CutRequest
-from heatcut.jobs import JobError, blocked_approach, build_program, max_wire_power
+from heatcut.foam import Settings, Slit, StripResult, design, evaluate
+from heatcut.jobs import Block, JobError, blocked_approach, build_program, max_wire_power
+from heatcut.kerf import load_materials
 from heatcut.limits import wire_extension
-from heatcut.slicer import SliceResult, parse_airfoil
+from heatcut.slicer import FoamTest, SliceResult, parse_airfoil
 from heatcut.slicer.models import AirfoilPoints, ArrangeRequest, Drawing
 
 SEND_TIMEOUT_S = 2.0
@@ -76,6 +78,20 @@ class KerfRequest(_Model):
     material: Annotated[str, Field(max_length=80)] = ""
     speed: Annotated[float, Field(gt=0, le=100)]
     power: Annotated[float, Field(gt=0, le=10000)]
+
+
+class FoamTestRequest(_Model):
+    name: Annotated[str, Field(min_length=1, max_length=80, pattern=r"\S")]
+    like: Annotated[str, Field(max_length=40)] = "xps"
+    block: Block
+
+
+class FoamTestResult(_Model):
+    test: FoamTest
+    width: Annotated[float, Field(gt=0, le=5000)]
+    """Of the block."""
+    strips: Annotated[tuple[StripResult, ...], Field(max_length=12)]
+    slit: Slit | None = None
 
 
 class AirfoilFile(_Model):
@@ -270,7 +286,7 @@ def _routes(core: Core) -> APIRouter:
 
     @router.put("/materials", dependencies=[ADMIN])
     async def put_material(material: Material) -> Response:
-        core.library.put_material(material)
+        core.put_material(material)
         return Response(status_code=204)
 
     @router.delete("/materials/{id}", dependencies=[ADMIN])
@@ -280,8 +296,26 @@ def _routes(core: Core) -> APIRouter:
 
     @router.post("/kerf")
     async def kerf(request: KerfRequest) -> dict[str, float]:
-        """Estimate the width of the melted gap."""
-        return {"kerf": core.estimate_kerf(request.material, request.speed, request.power)}
+        """Estimate the width of the melted gap and the lag of the wire."""
+        found = core.estimate(request.material, request.speed, request.power)
+        return {"kerf": found.kerf, "lag": found.lag}
+
+    @router.get("/foam-test")
+    async def known_foams() -> dict[str, str]:
+        """What a new foam can be compared with, by id."""
+        return {key: foam.name for key, foam in load_materials().materials.items()}
+
+    @router.post("/foam-test")
+    async def foam_test(request: FoamTestRequest) -> FoamTest:
+        """Choose the strips of the test cut for this block."""
+        return design(request.like, request.name, request.block, controller.config)
+
+    @router.post("/foam-test/result")
+    async def foam_test_result(request: FoamTestResult) -> Settings:
+        """Work out the settings. Saving them is a change of the material."""
+        return evaluate(
+            request.test, request.width, request.strips, request.slit, controller.config
+        )
 
     @router.put("/actions", dependencies=[ADMIN])
     async def put_action(action: QuickAction) -> Response:

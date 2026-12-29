@@ -14,7 +14,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from heatcut.app.controller import ActiveJob, MachineController, Result
-from heatcut.app.library import CutRecord, LibraryStore, Project, new_id, step_files
+from heatcut.app.library import CutRecord, LibraryStore, Material, Project, new_id, step_files
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Installed, Updater
@@ -23,9 +23,9 @@ from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
 from heatcut.config import MachineConfig, iter_params, with_values
 from heatcut.edited import CutRequest, edited_job, with_program
+from heatcut.foam import Setting, lag_from_drag, model_of, neighbours
 from heatcut.jobs import Job, JobError, max_wire_power
-from heatcut.kerf import KerfModel, load_materials
-from heatcut.slicer import SliceRequest, SliceResult, SlicerService, StepFile, to_job
+from heatcut.slicer import FoamTest, SliceRequest, SliceResult, SlicerService, StepFile, to_job
 from heatcut.slicer.models import ArrangeRequest, Drawing
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,7 @@ class Core:
         self.revision = 0
         """Changes whenever open screens must load projects, materials or machine values again."""
         self.library = LibraryStore(data_folder, changed=self._changed)
+        self._complete_materials()
         self._files = data_folder / "step"
         self._slicer = SlicerService(self._files)
         self._results: OrderedDict[str, SliceResult] = OrderedDict()
@@ -126,6 +127,8 @@ class Core:
         """Name of the material of a project, or an empty text."""
         library = self.library.library
         project = next((p for p in library.projects if p.id == project_id), None)
+        if project and isinstance(project.spec.shape, FoamTest):
+            return project.spec.shape.name
         return next((m.name for m in library.materials if project and m.id == project.material), "")
 
     async def _place_foam(self, job: Job, project: str | None) -> None:
@@ -248,19 +251,32 @@ class Core:
                 with contextlib.suppress(OSError):
                     (self._files / file).unlink()
 
-    def estimate_kerf(self, material: str, speed: float, power: float) -> float:
-        """Width of the melted gap in mm from textbook values, until a test cut was measured."""
-        known = load_materials()
-        foam = known.materials.get(material.lower(), known.materials["xps"])
-        wire = self.config.wire
-        model = KerfModel(foam, known.wire, wire.span.value, wire.diameter.value)
+    def _complete_materials(self) -> None:
+        """Materials saved before there were careful and fast settings get them."""
+        for material in self.library.library.materials:
+            if not (material.careful and material.fast):
+                self.put_material(material)
+
+    def put_material(self, material: Material) -> None:
+        if not (material.careful and material.fast):
+            careful, fast = neighbours(material, material.name, self.config)
+            material = material.model_copy(
+                update={"careful": material.careful or careful, "fast": material.fast or fast}
+            )
+        self.library.put_material(material)
+
+    def estimate(self, material: str, speed: float, power: float) -> Setting:
+        """Melted gap and lag from textbook values, until a test cut was measured."""
+        model = model_of(material, self.config)
         power = min(power, max_wire_power(self.config))
         if speed > model.max_speed(power):
             raise JobError(
                 f"{power:g} W is probably not enough to cut at {speed:g} mm/s. "
                 f"The wire would manage about {model.max_speed(power):.1f} mm/s."
             )
-        return round(model.kerf(power, speed), 2)
+        kerf = model.kerf(power, speed)
+        lag = lag_from_drag(material, kerf, self.config)
+        return Setting(speed=speed, power=power, kerf=round(kerf, 2), lag=lag)
 
     # Machine values
 

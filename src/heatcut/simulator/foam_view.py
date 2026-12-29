@@ -11,7 +11,7 @@ from typing import Any
 from shapely.geometry import LinearRing, Polygon
 from shapely.geometry.polygon import orient
 
-from heatcut.simulator.cutting import Cutting, FoamBlock, Piece, Point
+from heatcut.simulator.cutting import Cutting, FoamBlock, Piece, Point, measure
 
 _SIMPLIFY = 0.03
 Rings = list[list[Point]]
@@ -20,8 +20,15 @@ Rings = list[list[Point]]
 def describe(cutting: Cutting) -> dict[str, Any]:
     block = cutting.block
     if block is None:
-        return {"changes": cutting.changes, "block": None, "pieces": [], "deviations": None}
+        return {
+            "changes": cutting.changes,
+            "block": None,
+            "pieces": [],
+            "deviations": None,
+            "measured": None,
+        }
     deviations = cutting.deviations()
+    measured = measure(cutting.cross_sections())
     return {
         "changes": cutting.changes,
         "block": block.model_dump(),
@@ -33,6 +40,16 @@ def describe(cutting: Cutting) -> dict[str, Any]:
         and {
             face: {key: round(value, 3) for key, value in asdict(deviation).items()}
             for face, deviation in deviations.items()
+        },
+        "measured": {
+            "pieces": [
+                {
+                    "at": [round(value, 1) for value in piece.middle],
+                    "height": round(piece.height, 1),
+                }
+                for piece in measured.pieces
+            ],
+            "slits": [[round(slit.side, 1), round(slit.middle, 1)] for slit in measured.slits],
         },
     }
 

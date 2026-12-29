@@ -232,7 +232,7 @@ of foam stays instead. Without a value for the lag, nothing is corrected.
 ## 2026-12-29: HeatCut shows the simulated foam and can speed up simulated time
 
 This changes the rule that nothing is ever read back from the simulator. HeatCut asks the
-simulator's own page for the foam that is left, only to draw it, and sets how fast simulated time
+simulator's own page for the foam that is left, to draw it and, after a test cut, to measure it like calipers would, and sets how fast simulated time
 runs. Moves, checks and progress still use only the machine connection, so the simulator cannot
 hide what a real machine would not tell. Elapsed and cutting time are counted in the machine's
 time. With a real machine none of this is offered.
@@ -326,6 +326,34 @@ only that the part keeps its shape, not that it warps less. The reasons:
   as they were.
 - The warning comes when the part is thinner than 1.5 mm over more than 10 mm. Every trailing edge
   ends thin, so a shorter area does not count.
+
+## 2026-12-29: A guided test cut works out three settings for a foam
+
+Owner's wish: careful, normal and fast, easy to choose, and a test cut that finds them. The test
+replaces the rectangle that measured only the gap at one setting.
+
+- Flat strips are cut into the block, each in one go at its own speed and power. The block stays in
+  one piece, and a strip is thinner than planned by just the melted gap, which calipers show well.
+  Scrap size is free as long as three strips fit; wasting a sheet is fine, once per foam.
+- The kerf model is fitted to the strips. Every setting then aims at a gap of 2.8 wire diameters,
+  like the reference cut on the old machine. Careful and fast are the slowest and fastest speed
+  that came out clean, normal lies between them. The fit also gives the power for speeds that were
+  not cut.
+- A slit that ends in the foam keeps the bow of the wire. Its depth at the side and in the middle
+  gives the lag, in blocks from 400 mm of width. On the simulator, 2.1 mm of lag were found to
+  within 30 %. A lag of 0.2 mm, as the simulator has with its usual values, is below what a ruler shows.
+- Settings are saved with the material, so the PIN protects them. Projects keep a copy of the
+  values. When a cut is started, another setting can be chosen for that cut alone.
+- Old materials get estimated careful and fast settings when HeatCut starts.
+
+The slicer uses the lag of the material everywhere, also where thin places get less heat and the
+wire is held more. Scaling it there was tried: at ten times the usual lag, the surface of a wing got
+better by 0.01 mm and its thin edge worse by 0.15 mm, so it was left out.
+
+## 2026-12-29: Photos of foams are kept in the library file
+
+Owner's wish, mainly to see the colour. The browser cuts out the middle and shrinks it to 256
+pixels, about 30 kB, so no file storage is needed.
 
 ## 2026-12-29: USB sticks are opened read-only by the system
 

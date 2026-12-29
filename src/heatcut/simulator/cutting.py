@@ -379,7 +379,8 @@ class Cutting:
             before = section.wire or start
             wire = (end[0] - self.bow[0] * share, end[1] - self.bow[1] * share)
             section.wire = wire
-            if not section.contains(wire, section.kerf / 2):
+            # A wire that trailed behind swings out of the foam within one step.
+            if not any(section.contains(point, section.kerf / 2) for point in (before, wire)):
                 section.kerf = model.diameter
                 section.temperature = self._heated(section.temperature, dt, power, 0.0)
                 continue
@@ -496,6 +497,74 @@ def matching_piece(polygons: Sequence[Polygon], target: Polygon) -> Polygon | No
         return None
     overlap = best.intersection(target).area
     return best if overlap > 0.5 * max(best.area, target.area) else None
+
+
+@dataclass(frozen=True, slots=True)
+class LoosePiece:
+    """Size in mm in the middle of the wire, as calipers would show it."""
+
+    length: float
+    height: float
+    middle: Point
+
+
+@dataclass(frozen=True, slots=True)
+class OpenSlit:
+    """A slot that ends in the foam: how deep a ruler goes in, in mm."""
+
+    side: float
+    middle: float
+
+
+@dataclass(frozen=True, slots=True)
+class Measured:
+    pieces: list[LoosePiece]
+    """From the front to the back, and from top to bottom."""
+    slits: list[OpenSlit]
+
+
+_SLIT_MM = 3.5
+"""Anything wider is not a slit."""
+
+
+def measure(sections: Sequence[Sequence[Polygon]]) -> Measured:
+    """What a person can measure on the foam after a cut, given its three sections."""
+    if not sections or not all(sections):
+        return Measured([], [])
+    block = [_largest(polygons) for polygons in sections]
+    middle = block[1].centroid.x
+    loose = sorted(
+        (p for p in sections[1] if p is not block[1]),
+        key=lambda p: (p.centroid.x > middle, -p.centroid.y),
+    )
+    pieces = []
+    for piece in loose:
+        # Halfway along, because a cut that turns rounds the corners.
+        x0, _, x1, _ = piece.bounds
+        x = (x0 + x1) / 2
+        height = piece.intersection(LineString([(x, -1), (x, 10000)])).length
+        pieces.append(LoosePiece(x1 - x0, height, (x, piece.centroid.y)))
+    at_side = _slits(block[0])
+    slits = [
+        OpenSlit(side=beside, middle=depth)
+        for z, depth in _slits(block[1])
+        for z_beside, beside in at_side
+        if abs(z - z_beside) < _SLIT_MM
+    ]
+    return Measured(pieces, slits)
+
+
+def _slits(block: Polygon) -> list[tuple[float, float]]:
+    """Height and depth of narrow slots that begin at the front or the back."""
+    half = _SLIT_MM / 2
+    closed = block.buffer(half, join_style="mitre").buffer(-half, join_style="mitre")
+    x0, _, x1, _ = block.bounds
+    found = []
+    for slot in _polygons(closed.difference(block)):
+        a, low, b, high = slot.bounds
+        if high - low < _SLIT_MM and b - a > _SLIT_MM and (a < x0 + 0.1 or b > x1 - 0.1):
+            found.append(((low + high) / 2, b - a))
+    return found
 
 
 def _between(a: AxisPosition, b: AxisPosition, share: float) -> AxisPosition:

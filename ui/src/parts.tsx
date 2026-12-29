@@ -32,15 +32,15 @@ export function Panel(props: { id: string; icon: string; title: string; buttons?
 
 export function Field(props: {
   label: string; unit?: string; live?: string; value: string; onChange: (value: string) => void;
-  numeric?: boolean; disabled?: boolean; onEnter?: () => void; maxLength?: number; placeholder?: string;
+  numeric?: boolean; disabled?: boolean; name?: string; onEnter?: () => void; maxLength?: number; placeholder?: string;
 }) {
   return (
     <label className="fd">
-      <span>{props.label}</span>
+      {props.label && <span>{props.label}</span>}
       {props.live !== undefined && <em>{props.live}</em>}
       <input
         className="n" value={props.value} disabled={props.disabled} maxLength={props.maxLength}
-        placeholder={props.placeholder} inputMode={props.numeric ? 'decimal' : undefined} autoComplete="off"
+        placeholder={props.placeholder} aria-label={props.name} inputMode={props.numeric ? 'decimal' : undefined} autoComplete="off"
         onChange={(e) => props.onChange(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && props.onEnter?.()}
       />
@@ -54,14 +54,14 @@ export const toNumber = (text: string) => (text.trim() === '' ? NaN : Number(tex
 
 /** Reports only valid numbers, and NaN while the text is not one. */
 export function NumberField(props: {
-  label: string; unit?: string; value: number; onChange: (value: number) => void; disabled?: boolean; onEnter?: () => void;
+  label: string; unit?: string; value: number; onChange: (value: number) => void; disabled?: boolean; name?: string; onEnter?: () => void;
 }) {
   const [text, setText] = useState(Number.isNaN(props.value) ? '' : String(props.value));
   // Follow changes from outside, but do not touch what is being typed.
   if (!Number.isNaN(props.value) && toNumber(text) !== props.value) setText(String(props.value));
   return (
     <Field
-      label={props.label} unit={props.unit} numeric disabled={props.disabled} onEnter={props.onEnter}
+      label={props.label} unit={props.unit} numeric disabled={props.disabled} name={props.name} onEnter={props.onEnter}
       value={text} onChange={(value) => { setText(value); props.onChange(toNumber(value)); }}
     />
   );
@@ -138,6 +138,7 @@ export const describe = (shape: Shape, source = '') =>
   : shape.kind === 'wing_panel' ? `Wing, ${airfoilName(shape.left_airfoil)}, ${shape.left_chord} to ${shape.right_chord} mm`
   : shape.kind === 'text' ? `“${shape.text.replace(/\s+/g, ' ')}”, ${shape.height} mm high`
   : shape.kind === 'outline' ? source || shape.source || 'Drawing'
+  : shape.kind === 'foam_test' ? `Test cut, ${shape.strips.length} strips`
   : shape.kind === 'rectangle' ? `Rectangle, ${shape.length} × ${shape.height} mm`
   : `Circle, ${shape.diameter} mm`;
 
