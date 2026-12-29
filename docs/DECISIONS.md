@@ -218,3 +218,27 @@ comes back in line with the next edge, so it passes the corner straight and at f
 simulator's uncalibrated physics the error at the corners of a box falls from 0.07 to 0.01 mm. It
 needs a larger block and a little more time. New projects use 5 mm, existing ones stay as they
 were. Inner corners are not changed, because a bow there would cut into the part.
+
+## 2026-12-29: HeatCut shows the simulated foam and can speed up simulated time
+
+This changes the rule that nothing is ever read back from the simulator. HeatCut asks the
+simulator's own page for the foam that is left, only to draw it, and sets how fast simulated time
+runs. Moves, checks and progress still use only the machine connection, so the simulator cannot
+hide what a real machine would not tell. Elapsed and cutting time are counted in the machine's
+time. With a real machine none of this is offered.
+
+## 2026-12-29: One interface for phone, tablet, touchscreen and desktop
+
+Owner's wish: the cutter can be operated from the own device as well as from a touchscreen of
+about 15 inches. STOP is always in the top bar. Below 900 px width everything is in one column,
+the state of the machine and the preview come first, and tables become lists.
+
+## 2026-12-29: An admin PIN protects the settings
+
+Owner's wish, modelled on their wind tunnel controller: everybody may see everything and cut, but
+changing configuration and calibration values needs a PIN of 4 digits, so that nobody does it by
+accident. It covers the machine values, the connection, materials, quick actions, updates and the
+PIN itself. Projects, cuts, notes and "wire changed" stay open. The PIN is no security: it is
+stored as it is, attempts are not limited, and there is no login. It is asked for on the server, so
+a new setting needs one word in its route (`src/heatcut/app/admin.py`), and the interface asks for
+the PIN by itself. An unlocked browser locks again 10 minutes after its last change.

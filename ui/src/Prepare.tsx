@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   mdiAlertOutline, mdiAirplane, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
@@ -130,7 +131,9 @@ function Editor({ project }: { project: Project }) {
         </section>
         <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />
       </fieldset>
-      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} />
+      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))}>
+        <CutBar job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
+      </Preview>
       <div className="stack">
         <section className="panel" aria-label="Cutting">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Cutting</h2></header>
@@ -161,7 +164,7 @@ function Editor({ project }: { project: Project }) {
             {material && <Differs material={material} spec={spec} onUse={() => changeCutting(cuttingOf(material))} />}
           </fieldset>
         </section>
-        <Checks spec={spec} job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
+        <Checks spec={spec} job={job} error={error} busy={checked !== spec} />
       </div>
       {asking && <CutDialog spec={spec} project={project.id} onClose={() => setAsking(false)} />}
       {question === 'edit' && (
@@ -199,7 +202,7 @@ function stretch(p: Position, span: number): number {
   return Math.hypot(span, p.right_x - p.left_x, p.right_z - p.left_z) - span;
 }
 
-function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; busy: boolean; onCut: () => void }) {
+function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; busy: boolean }) {
   const { job, error, spec } = props;
   const state = useStore((s) => s.live?.machine?.state);
   const params = useStore((s) => s.info?.params);
@@ -208,7 +211,6 @@ function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; b
     return job?.holders.length && span ? Math.max(...job.holders.map((p) => stretch(p, span))) : 0;
   }, [job, params]);
   const machine = reasonNotReady(state);
-  const failed = !!error || !!job?.checks.some((check) => check.level === 'error');
   const icons = { ok: [mdiCheckCircleOutline, 'ok'], warning: [mdiAlertOutline, 'heat'], error: [mdiAlertOutline, 'er'] } as const;
   const lines: [string, string, string][] = error
     ? [[mdiAlertOutline, 'er', error]]
@@ -236,10 +238,24 @@ function Checks(props: { spec: JobSpec; job: Job | null; error: string | null; b
           </div>
         ))}
       </div>
-      <div className="pad bt">
-        <button className="btn pri" style={{ width: '100%', height: 40 }} disabled={failed || props.busy || !!machine} onClick={props.onCut}>Cut this block</button>
-      </div>
     </section>
+  );
+}
+
+/** Stays below the preview, so that starting the cut never needs scrolling. */
+function CutBar({ job, error, busy, onCut }: { job: Job | null; error: string | null; busy: boolean; onCut: () => void }) {
+  const machine = reasonNotReady(useStore((s) => s.live?.machine?.state));
+  const problem = error ?? job?.checks.find((check) => check.level === 'error')?.text;
+  const warnings = job?.checks.filter((check) => check.level === 'warning').length ?? 0;
+  const [icon, tone, text] = problem ? [mdiAlertOutline, 'er', problem]
+    : busy || !job ? [mdiInformationOutline, 'mut', 'Working out the cut…']
+    : machine ? [mdiAlertOutline, 'heat', machine]
+    : [mdiCheckCircleOutline, 'ok', `Ready, about ${duration(job.cutting_time)}${warnings ? `. ${warnings === 1 ? 'One warning' : `${warnings} warnings`} under Checks` : ''}`];
+  return (
+    <div className="row pad bt cutbar">
+      <span className={tone}><Icon path={icon} /></span><span className="two" style={{ flex: 1 }}>{text}</span>
+      <button className="btn pri" disabled={!!problem || busy || !!machine} onClick={onCut}>Cut this block</button>
+    </div>
   );
 }
 
@@ -253,7 +269,7 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; onEdit: () => void } & Omit<EntryProps, 'spec' | 'job'>) {
+function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; onEdit: () => void; children: ReactNode } & Omit<EntryProps, 'spec' | 'job'>) {
   const { job, view } = props;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -292,15 +308,15 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
   return (
     <section className="panel" aria-label="Preview">
       <header className="ph">
-        <Icon path={mdiCubeScan} /><h2>Preview</h2><span className="sp" />
-        <div style={{ width: 330, paddingRight: 8 }}>
+        <Icon path={mdiCubeScan} className="hs" /><h2 className="hs">Preview</h2><span className="sp hs" />
+        <div className="views">
           <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']]} />
         </div>
       </header>
       {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
         : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked} onPick={props.onPick} onChange={props.onChange} /> : (
         <MachineView
-          className="tall" focus solid={view === 'shape'} job={job} hot instant
+          className={view === 'cut' ? 'tall less' : 'tall'} focus solid={view === 'shape'} job={job} hot instant
           position={view === 'cut' ? at?.position ?? null : null} done={view === 'cut' ? time : 0}
         />
       )}
@@ -321,6 +337,7 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
           </div>
         </div>
       )}
+      {props.children}
     </section>
   );
 }
@@ -338,7 +355,7 @@ function Code({ spec, ready, onEdit }: { spec: JobSpec; ready: boolean; onEdit: 
   };
   return (
     <>
-      <div style={{ height: 'calc(100dvh - 250px)', minHeight: 320 }}><Suspense><CodeText text={code} /></Suspense></div>
+      <div className="view3d tall code-view"><Suspense><CodeText text={code} /></Suspense></div>
       <div className="row pad bt">
         <span className="mut">{spec.gcode ? 'Edited by hand.' : 'Made from the shape.'}</span><span className="sp" />
         <button className="btn" disabled={!code} onClick={download}>Download</button>

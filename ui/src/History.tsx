@@ -46,16 +46,16 @@ export function History() {
       <section className="panel" aria-label="Cuts">
         <header className="ph"><Icon path={mdiHistory} /><h2>Cuts</h2></header>
         <div className="scr">
-          <table className="tbl">
+          <table className="tbl cards">
             <thead><tr><th>Name</th><th>When</th><th>Foam</th><th>Settings</th><th>Cutting</th><th>Result</th><th>Note</th><th /></tr></thead>
             <tbody>
               {[...library.cuts].reverse().map((cut) => (
                 <tr key={cut.id}>
                   <td>{cut.spec.name}{cut.target === 'simulator' && target === 'machine' && <span className="mut"> (simulator)</span>}</td>
                   <td className="mut n">{day(cut.started)}</td>
-                  <td>{cut.material || '–'}</td>
-                  <td className="n">{cut.spec.cutting.speed} mm/s, {cut.spec.cutting.power} W</td>
-                  <td className="n">{clock(cut.cutting_time)}</td>
+                  <td data-name="Foam">{cut.material || '–'}</td>
+                  <td className="n" data-name="Settings">{cut.spec.cutting.speed} mm/s, {cut.spec.cutting.power} W</td>
+                  <td className="n" data-name="Cutting">{clock(cut.cutting_time)}</td>
                   <td className={cut.result === 'finished' ? 'ok' : 'er'}>{RESULTS[cut.result]}{cut.result !== 'finished' && ` at ${Math.floor(cut.fraction * 100)} %`}</td>
                   <td><button className="btn txt" style={{ padding: 0, whiteSpace: 'normal', height: 'auto', textAlign: 'left' }} onClick={() => setNoting(cut)}>{cut.note || 'Add a note'}</button></td>
                   <td className="r"><button className="btn" disabled={cutting} onClick={() => setAgain(cut)}>Cut again</button></td>

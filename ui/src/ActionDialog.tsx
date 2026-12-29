@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { QuickAction } from './api';
 import { newId, put } from './api';
 import { Dialog, Field } from './parts';
+import { NeedsPin } from './Pin';
 import { run } from './store';
 
 /** Names a few lines of G-code and saves them as a button for the Dashboard. */
@@ -23,7 +24,7 @@ export function ActionDialog({ action, onClose }: { action: Partial<QuickAction>
       <div className="row">
         <span className="sp" />
         <button className="btn txt" onClick={onClose}>Back</button>
-        <button className="btn pri" disabled={!name.trim() || !lines.length} onClick={save}>Save</button>
+        <button className="btn pri" disabled={!name.trim() || !lines.length} onClick={save}><NeedsPin />Save</button>
       </div>
     </Dialog>
   );

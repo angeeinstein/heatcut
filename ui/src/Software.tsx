@@ -3,6 +3,7 @@ import { mdiContentCopy, mdiDownload, mdiRefresh } from '@mdi/js';
 import type { LogPart, UpdateCheck, UpdateStatus } from './api';
 import { get, post } from './api';
 import { clock, Confirm, day, Icon } from './parts';
+import { NeedsPin } from './Pin';
 import { run, showError, useStore } from './store';
 
 const busy = (state: string) => state === 'requested' || state === 'running';
@@ -54,7 +55,7 @@ function Update({ update }: { update: UpdateStatus }) {
           </button>
           {(found || failed) && (
             <button className="btn pri" disabled={!online || checking} onClick={() => setConfirming(true)}>
-              <Icon path={mdiDownload} />{found ? 'Install update' : 'Try again'}
+              <Icon path={mdiDownload} /><NeedsPin />{found ? 'Install update' : 'Try again'}
             </button>
           )}
         </div>

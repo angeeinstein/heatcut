@@ -74,6 +74,7 @@ class Core:
             locked=self._locked,
             job_ended=self._job_ended,
             before_job=self._place_foam,
+            time_factor=lambda: self.time_factor,
         )
 
     async def run(self) -> None:
@@ -82,6 +83,20 @@ class Core:
         finally:
             self._slicer.close()
             await self.simulator.stop()
+
+    @property
+    def time_factor(self) -> float:
+        """How fast the machine's time runs. A real machine always has 1."""
+        return self.simulator.time_factor if self._simulated else 1.0
+
+    @property
+    def _simulated(self) -> bool:
+        return self.settings.current.connection.target == "simulator"
+
+    def require_simulator(self) -> SimulatorProcess:
+        if not self._simulated:
+            raise CommandRejected("This is only possible with the simulator.")
+        return self.simulator
 
     def _changed(self) -> None:
         self.revision += 1
@@ -109,7 +124,7 @@ class Core:
         return next((m.name for m in library.materials if project and m.id == project.material), "")
 
     async def _place_foam(self, job: Job, project: str | None) -> None:
-        if self.settings.current.connection.target != "simulator":
+        if not self._simulated:
             return
         outlines = self.started[1].foam_target if self.started else ()
         await self.simulator.place_foam(

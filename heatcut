@@ -28,7 +28,7 @@ Usage: ./heatcut [command] [args]
                  (install, repair; safe to run again at any time)
   update         Get the newest version (git pull) and apply it
   rollback       Go back to the version before the last update, and apply it
-  info           Address, version and state of HeatCut
+  info           Address, version, state and admin PIN of HeatCut
   logs [part]    Logs of app (default; also the simulator) or update (started in HeatCut)
 
 Tags: base, app (comma-separated).
@@ -320,7 +320,7 @@ cmd_update_job() { # [ended]
 # ---- Information --------------------------------------------------------------------------------
 
 cmd_info() {
-  local address port state version branch
+  local address port state version branch pin
   address="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
   port="$(installed_port)"
   if [[ -f /etc/systemd/system/heatcut.service ]]; then
@@ -333,6 +333,16 @@ cmd_info() {
   [[ "$port" == 80 ]] && port="" || port=":$port"
   echo "HeatCut:    $state"
   [[ "$state" == "not installed" ]] || echo "Address:    http://${address:-$(hostname)}$port/"
+  if [[ "$state" != "not installed" ]]; then
+    # Read as HeatCut's own account, which may change this folder. No file yet: the standard PIN.
+    # shellcheck disable=SC2016
+    pin="$(as_root runuser -u heatcut -- python3 -I -c '
+import json, pathlib
+file = pathlib.Path("/var/lib/heatcut/settings.json")
+print(json.loads(file.read_text()).get("admin_pin", "1234") if file.exists() else "1234")
+' 2>/dev/null || true)"
+    echo "Admin PIN:  ${pin:-could not be read}   (change it in HeatCut: Settings, Admin PIN)"
+  fi
   echo "Version:    $version   (branch: $branch)"
   [[ ! -e /run/reboot-required ]] || echo "Restart needed: sudo reboot"
 }
@@ -358,7 +368,7 @@ cmd_menu() {
   local options=(
     update "Get the newest version and apply it"
     apply "Repair: apply this version again"
-    info "Address, version and state of HeatCut"
+    info "Address, version, state and admin PIN of HeatCut"
     logs "Log of HeatCut"
     plan "Dry run: show what apply would change"
     rollback "Go back to the version before the last update"
