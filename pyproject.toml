@@ -5,8 +5,11 @@ description = "Slicer, machine control and digital twin for a CNC hot-wire cutte
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "cadquery-ocp-novtk>=8.0,<9",
     "fastapi>=0.115",
+    "numpy>=2",
     "pydantic>=2.7",
+    "shapely>=2.2.0",
     "uvicorn[standard]>=0.30",
 ]
 
@@ -20,6 +23,7 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.6",
+    "types-shapely>=2.2.0.20261224",
 ]
 
 [build-system]
@@ -37,6 +41,11 @@ asyncio_mode = "auto"
 strict = true
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "OCP.*"
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.ruff]
 line-length = 100

@@ -1,0 +1,434 @@
+"""From a shape to checked moves of the four axes."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+import shapely
+from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
+
+from heatcut.axes import Axis, AxisPosition
+from heatcut.config import MachineConfig
+from heatcut.jobs import CLEARANCE_MM, MIN_WALL_MM, Block, CutMove, Job, JobError, max_wire_power
+from heatcut.limits import check_position
+from heatcut.slicer.contours import Array, Indices, RingPair
+from heatcut.slicer.kerf import compensate, kerf_at
+from heatcut.slicer.models import (
+    Check,
+    Cutting,
+    PanelInfo,
+    Point,
+    Ring,
+    SliceRequest,
+    SliceResult,
+)
+from heatcut.slicer.route import NoRoute, Route, plan_route
+from heatcut.slicer.ruled import Panel
+
+PATH_TOLERANCE_MM = 0.01
+"""How far the path may be from the exact one when points are left out."""
+MAX_DEVIATION_MM = 0.3
+"""More than this between the expected part and its target is worth a warning."""
+_MIN_MOVE_MM = 1e-4
+_APPROACH_MM = 6.0
+
+
+@dataclass(frozen=True, slots=True)
+class _Timed:
+    left: Array
+    right: Array
+    """Path on the ends of the part."""
+    foam_left: Array
+    foam_right: Array
+    holders: Array
+    """left x, left z, right x, right z"""
+    durations: Array
+    """One less than there are points."""
+    speed_left: Array
+    speed_right: Array
+    """mm/s on the ends of the part for each move."""
+
+
+def _simplified(path: Array, tolerance: float) -> Indices:
+    """Indices of the points that are needed (Douglas-Peucker, on all columns at once)."""
+    keep = np.zeros(len(path), dtype=bool)
+    keep[[0, -1]] = True
+    todo = [(0, len(path) - 1)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        line, between = path[b] - path[a], path[a + 1 : b] - path[a]
+        size = float(line @ line)
+        part = np.clip(between @ line / size, 0, 1) if size > 1e-18 else np.zeros(b - a - 1)
+        off = np.linalg.norm(between - part[:, None] * line, axis=1)
+        worst = int(np.argmax(off))
+        if off[worst] > tolerance:
+            keep[a + 1 + worst] = True
+            todo += [(a, a + 1 + worst), (a + 1 + worst, b)]
+    return np.flatnonzero(keep)
+
+
+def _lengths(path: Array) -> Array:
+    return np.asarray(np.hypot(*np.diff(path, axis=0).T))
+
+
+def _time(
+    config: MachineConfig, cutting: Cutting, route: Route, y: tuple[float, float], width: float
+) -> _Timed:
+    """Set the pace. `y` is where the ends of the part are, from the left foam face."""
+
+    def on(place: float) -> Array:
+        part = (place - y[0]) / (y[1] - y[0])
+        return np.asarray(route.left + (route.right - route.left) * part)
+
+    beyond = (config.wire.span.value - width) / 2
+    left, right = route.left, route.right
+    foam_left, foam_right = on(0), on(width)
+    holders = np.hstack([on(-beyond), on(width + beyond)])
+    wanted = np.maximum(_lengths(foam_left), _lengths(foam_right)) / cutting.speed
+    fastest = np.array([config.horizontal.max_speed.value, config.vertical.max_speed.value] * 2)
+    durations = np.maximum(wanted, np.max(np.abs(np.diff(holders, axis=0)) / fastest, axis=1))
+
+    # Leave out points that lie on a straight line, as long as the pace stays the same.
+    clock = np.concatenate([[0.0], np.cumsum(durations)])
+    keep = _simplified(np.hstack([holders, clock[:, None] * 0.02]), PATH_TOLERANCE_MM)
+    durations = np.diff(clock[keep])
+    long_enough = np.ones(len(keep), dtype=bool)
+    long_enough[1:] = np.max(np.abs(np.diff(holders[keep], axis=0)), axis=1) > _MIN_MOVE_MM
+    durations = np.diff(clock[keep][long_enough])
+    keep = keep[long_enough]
+    left, right = left[keep], right[keep]
+    return _Timed(
+        left,
+        right,
+        foam_left[keep],
+        foam_right[keep],
+        holders[keep],
+        durations,
+        _lengths(left) / durations,
+        _lengths(right) / durations,
+    )
+
+
+def _powers(cutting: Cutting, timed: _Timed) -> Array:
+    mean = (timed.speed_left + timed.speed_right) / 2 / cutting.speed
+    share = cutting.power_follows_speed
+    return cutting.power * (1 - share + share * np.clip(mean, 0, 1))
+
+
+def _longest_stop(timed: _Timed, speed: float) -> float:
+    """Longest time in s that one end of the wire hardly moves while the other one does."""
+    longest = 0.0
+    for speeds in (timed.speed_left, timed.speed_right):
+        current = 0.0
+        for slow, duration in zip(speeds < 0.05 * speed, timed.durations, strict=True):
+            current = current + float(duration) if slow else 0.0
+            longest = max(longest, current)
+    return longest
+
+
+def expected_deviation(rings: Sequence[RingPair], timed: _Timed, cutting: Cutting) -> float:
+    """Cut the shape on paper and measure how far the surface is from the target.
+
+    Inner corners cannot be sharper than the round gap of the wire, so what remains there is
+    not counted.
+    """
+    worst = 0.0
+    speeds = (
+        (0.0, timed.left, timed.speed_left),
+        (0.5, (timed.left + timed.right) / 2, None),
+        (1.0, timed.right, timed.speed_right),
+    )
+    for t, path, speed in speeds:
+        if speed is None:
+            speed = _lengths(path) / timed.durations
+        radius = np.maximum(kerf_at(cutting, np.minimum(speed / cutting.speed, 1)) / 2, 1e-3)
+        lines = shapely.linestrings(np.stack([path[:-1], path[1:]], axis=1))
+        gap = shapely.union_all(shapely.buffer(lines, radius, quad_segs=12))
+        target = _region([ring.at(t) for ring in rings])
+        everything = target.buffer(20 + cutting.kerf)
+        left_over = everything.difference(gap)
+        pieces = [p for p in shapely.get_parts(left_over) if p.intersects(target)]
+        kept = [p for p in pieces if p.intersection(target).area > 0.5 * p.area]
+        if not kept:
+            return math.inf
+        surface = shapely.union_all([p.boundary for p in kept])
+        # What a round gap can produce at best.
+        size = float(np.median(radius))
+        reach = target.buffer(size, quad_segs=24).buffer(-size, quad_segs=24)
+        border = shapely.segmentize(reach.boundary, 0.5)
+        points = shapely.points(shapely.get_coordinates(border))
+        worst = max(worst, float(np.max(shapely.distance(points, surface))))
+    return worst
+
+
+def _region(rings: Sequence[Array]) -> BaseGeometry:
+    """The material, given all outlines. Material may lie inside a hole again."""
+    region: BaseGeometry = Polygon()
+    for ring in sorted((Polygon(r).buffer(0) for r in rings), key=lambda p: -p.area):
+        region = region.symmetric_difference(ring)
+    return region
+
+
+def _bounds(rings: Sequence[Array]) -> tuple[Array, Array]:
+    everything = np.vstack(list(rings))
+    return everything.min(axis=0), everything.max(axis=0)
+
+
+def _points(path: Array) -> tuple[Point, ...]:
+    return tuple((round(float(x), 5), round(float(z), 5)) for x, z in path)
+
+
+def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) -> SliceResult:
+    """Place one panel in its block, find the path of the wire and check everything."""
+    checks: list[Check] = []
+
+    def check(id: str, bad: bool, text: str, fine: str = "", level: str = "error") -> None:
+        if bad or fine:
+            checks.append(
+                Check.model_validate(
+                    {"id": id, "level": level if bad else "ok", "text": text if bad else fine}
+                )
+            )
+
+    panel = panels[request.panel]
+    cutting = request.cutting
+    width = request.block.width if request.block else panel.width
+    y = ((width - panel.width) / 2, (width + panel.width) / 2)
+
+    def on_foam(rings: Sequence[RingPair]) -> list[RingPair]:
+        return [
+            RingPair(r.at(-y[0] / panel.width), r.at((width - y[0]) / panel.width), r.hole)
+            for r in rings
+        ]
+
+    # The smallest block, with foam left around the wire's path.
+    margin = MIN_WALL_MM + cutting.kerf / 2
+    foam = on_foam(panel.rings)
+    low, high = _bounds([side for r in foam for side in (r.left, r.right)])
+    # Beyond a tapered part the wire goes lower than the part itself, but not into the table.
+    beyond = (config.wire.span.value - panel.width) / 2 / panel.width
+    lowest = min(float(np.min(r.at(t)[:, 1])) for r in panel.rings for t in (-beyond, 1 + beyond))
+    lift = config.vertical.min_position.value + cutting.kerf + 1 - lowest
+    smallest = Block(
+        x=math.ceil(CLEARANCE_MM + config.horizontal.min_position.value),
+        length=math.ceil(high[0] - low[0] + 2 * margin),
+        height=math.ceil(high[1] + max(margin - low[1], lift) + margin),
+        width=width,
+    )
+    block = request.block
+    if block is None:
+        # In the middle of the travel, where both towers have the most room to be apart.
+        middle = (config.horizontal.min_position.value + config.horizontal.max_position.value) / 2
+        block = smallest.model_copy(
+            update={"x": max(smallest.x, round(middle - smallest.length / 2))}
+        )
+    middle_z = max(block.height / 2 - (low[1] + high[1]) / 2, lift)
+    shift = np.array([block.x + block.length / 2 - (low[0] + high[0]) / 2, middle_z]) + [
+        request.placement.x,
+        request.placement.z,
+    ]
+    rings = [RingPair(r.left + shift, r.right + shift, r.hole) for r in panel.rings]
+    foam = on_foam(rings)
+    low, high = _bounds([side for r in foam for side in (r.left, r.right)])
+
+    if panel.width > width + 1e-6:
+        checks.append(
+            Check(
+                id="block",
+                level="error",
+                text=f"The part is {panel.width:.0f} mm wide, but the block only {width:.0f} mm.",
+            )
+        )
+    else:
+        gap = min(
+            low[0] - block.x,
+            block.x + block.length - high[0],
+            low[1],
+            block.height - high[1],
+        )
+        needed = f"It needs at least {smallest.length:.0f} x {smallest.height:.0f} mm."
+        check(
+            "block",
+            gap < margin - 1e-6,
+            f"The part does not fit in the block with {MIN_WALL_MM:g} mm of foam around it. "
+            + (
+                needed
+                if smallest.length > block.length or smallest.height > block.height
+                else "Move it closer to the middle."
+            ),
+            "The part fits in the block.",
+        )
+    check(
+        "width",
+        width > config.wire.cutting_length.value,
+        f"The block is {width:.0f} mm wide. "
+        f"The wire can cut up to {config.wire.cutting_length.value:.0f} mm.",
+    )
+    travel = config.horizontal
+    check(
+        "travel",
+        block.x < travel.min_position.value + CLEARANCE_MM
+        or block.x + block.length > travel.max_position.value,
+        f"The block must lie between {travel.min_position.value + CLEARANCE_MM:.0f} and "
+        f"{travel.max_position.value:.0f} mm along the table.",
+    )
+    safe_z = block.height + CLEARANCE_MM
+    check(
+        "height",
+        safe_z > config.vertical.max_position.value,
+        f"The block can be up to {config.vertical.max_position.value - CLEARANCE_MM:.0f} mm high, "
+        "because the wire must pass above it.",
+    )
+    limit = max_wire_power(config)
+    check(
+        "power",
+        cutting.power > limit,
+        f"{cutting.power:g} W is too much. The wire supply allows {limit:.0f} W.",
+    )
+    check(
+        "kerf",
+        cutting.kerf < config.wire.diameter.value,
+        "The width of the melted gap is not known for this material, so the part will come out "
+        "too small. A test cut gives the value.",
+        level="warning",
+    )
+
+    paths = [compensate(ring, panel.width, cutting) for ring in rings]
+    lost = sum(path is None for path in paths)
+    check(
+        "details",
+        lost > 0,
+        f"{lost} {'opening is' if lost == 1 else 'openings are'} narrower than the melted gap "
+        "and left out.",
+        level="warning",
+    )
+    try:
+        route = plan_route([path for path in paths if path])
+    except NoRoute as error:
+        checks.append(Check(id="route", level="error", text=str(error)))
+        route = Route(rings[0].left, rings[0].right, 0)
+    check(
+        "slits",
+        route.slits > 0,
+        f"The wire reaches {route.slits} "
+        f"{'opening' if route.slits == 1 else 'openings'} through a thin cut in the part.",
+        level="warning",
+    )
+    # Straight in from the front of the block and out the same way.
+    # Both ends arrive together. Otherwise the one with the shorter way would creep towards the
+    # part and melt it.
+    outside = block.x - CLEARANCE_MM
+
+    def with_entry(path: Array) -> Array:
+        x, z = path[0]
+        way = [[outside, z], [max(outside, x - _APPROACH_MM), z]]
+        return np.vstack([way, path, way[::-1]])
+
+    route = Route(with_entry(route.left), with_entry(route.right), route.slits)
+    timed = _time(config, cutting, route, y, width)
+    powers = _powers(cutting, timed)
+
+    problems: dict[Axis | None, str] = {}
+    for holder in timed.holders:
+        for violation in check_position(config, AxisPosition(*map(float, holder))):
+            problems.setdefault(violation.axis, violation.message)
+    stretched = problems.get(None)
+    apart = float(np.max(np.hypot(*(timed.holders[:, :2] - timed.holders[:, 2:]).T)))
+    check(
+        "reach",
+        bool(problems),
+        f"The towers would have to stand {apart:.0f} mm apart, which stretches the wire too far. "
+        "Less sweep, or a panel cut in two, helps."
+        if stretched
+        else "The wire holders would have to leave their travel. "
+        "Move the block or make it higher or lower on the table.",
+        "The towers reach the whole path.",
+    )
+    stop = _longest_stop(timed, cutting.speed)
+    check(
+        "standing",
+        stop > config.heater.max_stationary_hot.value,
+        f"One end of the wire stands almost still for {stop:.0f} s and melts a hole there.",
+        level="warning",
+    )
+
+    deviation: float | None = None
+    if not any(c.id == "route" for c in checks):
+        deviation = expected_deviation(rings, timed, cutting)
+        if math.isinf(deviation):
+            deviation = None
+            checks.append(
+                Check(id="shape", level="error", text="Nothing would remain of the part.")
+            )
+        else:
+            check(
+                "shape",
+                deviation > MAX_DEVIATION_MM,
+                f"Small details will be lost: the part differs by up to {deviation:.1f} mm "
+                "from its shape.",
+                "The wire can follow the shape.",
+                level="warning",
+            )
+
+    clock = np.concatenate([[0.0], np.cumsum(timed.durations)])
+    heat_time = config.heater.reheat_time.value
+    order = {"error": 0, "warning": 1, "ok": 2}
+    return SliceResult(
+        checks=tuple(sorted(checks, key=lambda c: order[c.level])),
+        panels=tuple(
+            PanelInfo(width=p.width, starts_at=p.start, deviation=p.deviation) for p in panels
+        ),
+        panel=request.panel,
+        block=block,
+        smallest_block=smallest,
+        part_left_y=y[0],
+        part_width=panel.width,
+        target=tuple(
+            Ring(left=_points(r.left), right=_points(r.right), hole=r.hole) for r in rings
+        ),
+        foam_target=tuple(
+            Ring(left=_points(r.left), right=_points(r.right), hole=r.hole) for r in foam
+        ),
+        path_left=_points(timed.foam_left),
+        path_right=_points(timed.foam_right),
+        holders=tuple(
+            (round(a, 5), round(b, 5), round(c, 5), round(d, 5))
+            for a, b, c, d in timed.holders.tolist()
+        ),
+        times=tuple(clock.tolist()),
+        powers=(cutting.power, *(round(p, 2) for p in powers.tolist())),
+        safe_z=safe_z,
+        heat_time=heat_time,
+        cutting_time=heat_time + float(clock[-1]),
+        cut_length=float(np.sum(np.maximum(_lengths(timed.foam_left), _lengths(timed.foam_right)))),
+        expected_deviation=deviation,
+    )
+
+
+def to_job(request: SliceRequest, result: SliceResult) -> Job:
+    """What the machine controller takes. Its `spec` is the request with the block filled in."""
+    failed = [check.text for check in result.checks if check.level == "error"]
+    if failed:
+        raise JobError(failed[0])
+    positions = [AxisPosition(*holder) for holder in result.holders]
+    cuts = tuple(
+        CutMove(position, after - before, power)
+        for position, before, after, power in zip(
+            positions[1:], result.times[:-1], result.times[1:], result.powers[1:], strict=True
+        )
+    )
+    return Job(
+        spec=request.model_copy(update={"block": result.block}),  # type: ignore[arg-type]
+        left_face=result.path_left,
+        right_face=result.path_right,
+        start=positions[0],
+        cuts=cuts,
+        safe_z=result.safe_z,
+        heat_time=result.heat_time,
+    )

@@ -98,6 +98,8 @@ class CutMove:
     target: AxisPosition
     duration: float
     """Seconds."""
+    power: float | None = None
+    """W, if it differs from the power of the job."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,8 +341,13 @@ def build_program(job: Job, config: MachineConfig) -> Program:
         "G93",
     ]
     assert len(lines) == FIRST_CUT_LINE - 1
-    lines += [
-        f"G1 {_words(config, cut.target, list(Axis))} F{60 / cut.duration:.5f}" for cut in job.cuts
-    ]
+    power = f"{job.spec.power:.1f}"
+    for cut in job.cuts:
+        line = f"G1 {_words(config, cut.target, list(Axis))} F{60 / cut.duration:.5f}"
+        wanted = f"{job.spec.power if cut.power is None else cut.power:.1f}"
+        if wanted != power:
+            line += f" S{wanted}"
+            power = wanted
+        lines.append(line)
     lines += ["G94", "M5", f"G0 {_words(config, lift, vertical)}", "M2"]
     return Program(name=job.spec.name, gcode="\n".join(lines) + "\n")

@@ -1,0 +1,97 @@
+"""Runs the slicer in a process of its own.
+
+Slicing keeps a processor busy for seconds, and a damaged STEP file can crash OpenCascade.
+Neither may disturb the process that watches over the hot wire.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import multiprocessing
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
+from typing import ParamSpec, TypeVar
+
+from heatcut.config import MachineConfig
+from heatcut.jobs import JobError
+from heatcut.slicer.models import SliceRequest, SliceResult, StepFile
+
+TIMEOUT_S = 120.0
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def _start_worker() -> None:
+    import os
+    import signal
+
+    # The application ends the worker; Ctrl-C in a terminal reaches both.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    with contextlib.suppress(AttributeError, OSError):
+        os.nice(10)
+
+
+def _inspect(path: Path) -> StepFile:
+    from heatcut.slicer.engine import inspect_step
+
+    return inspect_step(path)
+
+
+def _slice(request: SliceRequest, config: MachineConfig, files: Path) -> SliceResult:
+    from heatcut.slicer.engine import slice_part
+
+    return slice_part(request, config, files)
+
+
+class SlicerService:
+    """`files` is the folder with the uploaded STEP files, named as in `StepPart.file`."""
+
+    def __init__(self, files: Path, timeout: float = TIMEOUT_S) -> None:
+        self._files = files
+        self._timeout = timeout
+        self._pool: ProcessPoolExecutor | None = None
+        self._lock = asyncio.Lock()
+
+    async def _run(self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+        # One at a time, so that the time limit counts only the work itself.
+        async with self._lock:
+            if self._pool is None:
+                self._pool = ProcessPoolExecutor(
+                    max_workers=1,
+                    mp_context=multiprocessing.get_context("spawn"),
+                    initializer=_start_worker,
+                )
+            future = self._pool.submit(function, *args, **kwargs)
+            try:
+                async with asyncio.timeout(self._timeout):
+                    return await asyncio.shield(asyncio.wrap_future(future))
+            except TimeoutError:
+                self._kill()
+                raise JobError(
+                    f"This part is too complex: no result after {self._timeout:.0f} s."
+                ) from None
+            except BrokenProcessPool:
+                self._kill()
+                raise JobError("The slicer crashed on this file. Try exporting it again.") from None
+
+    async def inspect_step(self, file: str) -> StepFile:
+        """Raises `JobError` with a message for the user."""
+        return await self._run(_inspect, self._files / file)
+
+    async def slice(self, request: SliceRequest, config: MachineConfig) -> SliceResult:
+        """Raises `JobError` with a message for the user."""
+        return await self._run(_slice, request, config, self._files)
+
+    def _kill(self) -> None:
+        pool, self._pool = self._pool, None
+        if pool is not None:
+            for process in list((pool._processes or {}).values()):
+                process.kill()
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def close(self) -> None:
+        self._kill()
