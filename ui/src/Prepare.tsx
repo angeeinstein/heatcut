@@ -1,15 +1,17 @@
 import type { ReactNode } from 'react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
-  mdiAlertOutline, mdiAirplane, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
+  mdiAlertOutline, mdiAirplane, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
   mdiShieldCheckOutline, mdiVectorPolyline,
 } from '@mdi/js';
-import type { Job, JobSpec, Material, Position, Project } from './api';
-import { AXES, post, put } from './api';
+import type { BlockPart, Job, JobSpec, Material, Placement, Position, Project } from './api';
+import { AXES, partsOf, post, put } from './api';
 import { CutDialog, reasonNotReady } from './CutDialog';
+import { LayoutView } from './Layout';
 import { MachineView } from './MachineView';
 import { Confirm, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
-import { DEFAULT_SHAPES, NewButtons, cuttingOf } from './Projects';
+import { PartsPanel, PlacementFields, arrange } from './BlockParts';
+import { DEFAULT_SHAPES, type SimpleKind, NewButtons, cuttingOf } from './Projects';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
@@ -33,16 +35,19 @@ export function Prepare({ id }: { id: string }) {
   return (
     <section className="panel" aria-label="Prepare">
       <header className="ph"><Icon path={mdiVectorPolyline} /><h2>Prepare</h2><span className="sp" /><NewButtons /><span style={{ marginRight: 4 }}><OpenButton /></span></header>
-      <p className="pad mut">Open a project or a STEP file, or start with a wing or a simple shape.</p>
+      <p className="pad mut">Open a project, a STEP file or a drawing, or start with a wing, a text or a simple shape.</p>
     </section>
   );
 }
 
-type View = 'shape' | 'entry' | 'cut' | 'code';
+type View = 'shape' | 'layout' | 'entry' | 'cut' | 'code';
 
 function Editor({ project }: { project: Project }) {
   const [spec, setSpec] = useState(project.spec);
   const [materialId, setMaterialId] = useState(project.material);
+  const [source, setSource] = useState(project.source); // file name of the first part
+  const [active, setActive] = useState(0); // the part whose shape is shown
+  const [working, setWorking] = useState(false); // parts are being arranged
   const [job, setJob] = useState<Job | null>(null); // the last one that could be sliced
   const [checked, setChecked] = useState<JobSpec | null>(null); // what `job` was made from
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +70,7 @@ function Editor({ project }: { project: Project }) {
         setChecked(spec);
         setError(null);
         if (spec !== project.spec || materialId !== project.material || !project.sketch.length) {
-          await run(() => put('/projects', { id: project.id, spec, material: materialId, source: project.source, sketch: sketch(preview) }));
+          await run(() => put('/projects', { id: project.id, spec, material: materialId, source, sketch: sketch(preview) }));
         }
       } catch (reason) {
         if (current) setError(reason instanceof Error ? reason.message : String(reason));
@@ -79,13 +84,38 @@ function Editor({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spec, materialId, revision]);
 
-  // Another shape has other holes, so the choices for the old ones make no sense.
-  const change = (changes: Partial<JobSpec>) =>
-    setSpec((s) => ({ ...s, ...changes, ...(changes.shape || changes.panel !== undefined ? { entry: null, hole_entries: [] } : {}) }));
+  const change = (changes: Partial<JobSpec>) => setSpec((s) => ({ ...s, ...changes }));
+  const parts = partsOf(spec, source);
+  const part = parts[active]!;
+  /** Another shape has other holes, and moved parts lie elsewhere, so old choices for the wire make no sense. */
+  const changePart = (changes: Partial<BlockPart>, index = active) => setSpec((s) => {
+    const keep = changes.placement && !s.others?.length && samePose(changes.placement, s.placement);
+    const wire = keep ? {} : { entry: null, hole_entries: [] };
+    if (index === 0) return { ...s, ...changes, ...wire };
+    return { ...s, others: s.others!.map((other, i) => (i === index - 1 ? { ...other, ...changes } : other)), ...wire };
+  });
+  const changePlacement = (changes: Partial<Placement>, index = active) =>
+    changePart({ placement: { ...partsOf(spec)[index]!.placement, ...changes } }, index);
+  const removePart = (index: number) => {
+    const { name, ...first } = parts.filter((_, i) => i !== index)[0]!;
+    if (index === 0) setSource(name);
+    change({ ...first, others: parts.filter((_, i) => i !== index).slice(1), entry: null, hole_entries: [] });
+    setActive(Math.max(0, active > index || active === parts.length - 1 ? active - 1 : active));
+  };
+  const work = async (job: () => Promise<JobSpec>, next?: number) => {
+    setWorking(true);
+    await run(async () => {
+      setSpec(await job());
+      if (next !== undefined) setActive(next);
+      if (parts.length > 1 || next !== undefined) setView((v) => (v === 'shape' || v === 'layout' ? v : 'layout'));
+    });
+    setWorking(false);
+  };
   const [picked, setPicked] = useState<Way | null>(null); // the way of the wire that a click changes
   const changeBlock = (changes: Partial<JobSpec['block']>) => setSpec((s) => ({ ...s, block: { ...s.block, ...changes } }));
   const changeCutting = (changes: Partial<JobSpec['cutting']>) => setSpec((s) => ({ ...s, cutting: { ...s.cutting, ...changes } }));
-  const { block, shape, cutting } = spec;
+  const { block, cutting } = spec;
+  const { shape } = part;
   const edited = !!spec.gcode;
   const edit = () => run(async () => setEditing(await programOf(spec)));
 
@@ -99,22 +129,36 @@ function Editor({ project }: { project: Project }) {
       </div>
     )}
     <div className="prep">
-      <fieldset className="stack" disabled={edited}>
-        <section className="panel" aria-label="Shape">
+      <fieldset className="stack" disabled={edited || working}>
+        <section className="panel" aria-label="Project">
           <header className="ph" style={{ paddingRight: 12 }}>
-            <Icon path={shape.kind === 'wing_panel' ? mdiAirplane : shape.kind === 'step' ? mdiCubeOutline : mdiShapeOutline} />
+            <Icon path={mdiVectorPolyline} />
             <input className="plain" aria-label="Project name" maxLength={80} value={spec.name} onChange={(e) => change({ name: e.target.value })} />
           </header>
+        </section>
+        <PartsPanel spec={spec} source={source} active={active} busy={working} onActive={setActive} onWork={work} onRemove={removePart} />
+        <section className="panel" aria-label="Shape">
+          <header className="ph">
+            <Icon path={shape.kind === 'wing_panel' ? mdiAirplane : shape.kind === 'step' ? mdiCubeOutline : shape.kind === 'text' ? mdiFormatText : mdiShapeOutline} />
+            <h2>{parts.length > 1 ? `Part ${active + 1}` : 'Shape'}</h2>
+          </header>
           <div className="pad stack">
-            {shape.kind === 'step' ? <StepFields spec={spec} shape={shape} job={job} source={project.source} change={change} /> : (
+            {shape.kind === 'step' ? <StepFields key={`${active} ${shape.file}`} shape={shape} panel={part.panel} panels={job?.parts[active]?.panels ?? []} source={part.name} change={changePart} /> : (
               <>
-                <Seg
-                  label="Shape" value={shape.kind} onChange={(kind) => change({ shape: DEFAULT_SHAPES[kind] })}
-                  options={[['wing_panel', 'Wing'], ['rectangle', 'Rectangle'], ['circle', 'Circle']]}
-                />
-                <ShapeFields key={shape.kind} shape={shape} onChange={(changed) => change({ shape: changed })} />
+                <label className="fd">
+                  <span>Shape</span>
+                  <select value={shape.kind} onChange={(e) => changePart({ shape: DEFAULT_SHAPES[e.target.value as SimpleKind] })}>
+                    {shape.kind === 'outline' && <option value="outline">Drawing</option>}
+                    <option value="wing_panel">Wing</option><option value="text">Text</option>
+                    <option value="rectangle">Rectangle</option><option value="circle">Circle</option>
+                  </select>
+                </label>
+                <ShapeFields key={`${active} ${shape.kind}`} shape={shape} onChange={(changed) => changePart({ shape: changed })} />
               </>
             )}
+          </div>
+          <div className="pad bt stack">
+            <PlacementFields key={active} placement={part.placement} set={changePlacement} />
           </div>
         </section>
         <section className="panel" aria-label="Foam block">
@@ -124,14 +168,15 @@ function Editor({ project }: { project: Project }) {
             <NumberField label="Width" unit="mm" value={block.width} onChange={(width) => changeBlock({ width })} />
             <NumberField label="Height" unit="mm" value={block.height} onChange={(height) => changeBlock({ height })} />
             <NumberField label="Starts at x" unit="mm" value={block.x} onChange={(x) => changeBlock({ x })} />
-            <NumberField label="Move part in x" unit="mm" value={spec.placement.x} onChange={(x) => change({ placement: { ...spec.placement, x } })} />
-            <NumberField label="Move part in z" unit="mm" value={spec.placement.z} onChange={(z) => change({ placement: { ...spec.placement, z } })} />
-            <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => change({ block: roomy(job!.smallest_block, block.x), placement: { x: 0, z: 0 } })}>Fit the block to the part</button>
+            <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => {
+              if (parts.length > 1) void work(() => arrange(spec, { parts: [] }));
+              else change({ block: roomy(job!.smallest_block, block.x), placement: { ...spec.placement, x: 0, z: 0 } });
+            }}>{parts.length > 1 ? 'Fit the block to the parts' : 'Fit the block to the part'}</button>
           </div>
         </section>
         <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />
       </fieldset>
-      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))}>
+      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)}>
         <CutBar job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
       </Preview>
       <div className="stack">
@@ -199,6 +244,9 @@ function Editor({ project }: { project: Project }) {
     </>
   );
 }
+
+/** Whether only the place differs, not how the part is turned. */
+const samePose = (a: Placement, b: Placement) => (a.turn ?? 0) === (b.turn ?? 0) && !a.flip === !b.flip && !a.mirror === !b.mirror;
 
 function Differs({ material, spec, onUse }: { material: Material; spec: JobSpec; onUse: () => void }) {
   const { speed, power, kerf } = spec.cutting;
@@ -282,7 +330,7 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; onEdit: () => void; children: ReactNode } & Omit<EntryProps, 'spec' | 'job'>) {
+function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; onEdit: () => void; children: ReactNode; active: number; onActive: (part: number) => void; onMove: (part: number, to: Partial<Placement>) => void } & Omit<EntryProps, 'spec' | 'job'>) {
   const { job, view } = props;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -323,10 +371,11 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
       <header className="ph">
         <Icon path={mdiCubeScan} className="hs" /><h2 className="hs">Preview</h2><span className="sp hs" />
         <div className="views">
-          <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']]} />
+          <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['layout', 'Layout'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']]} />
         </div>
       </header>
       {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
+        : view === 'layout' ? <LayoutView spec={props.spec} job={job} active={props.active} onActive={props.onActive} onMove={props.onMove} />
         : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked} onPick={props.onPick} onChange={props.onChange} /> : (
         <MachineView
           className={view === 'cut' ? 'tall less' : 'tall'} focus solid={view === 'shape'} job={job} hot instant

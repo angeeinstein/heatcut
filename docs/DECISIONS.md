@@ -253,6 +253,28 @@ stored as it is, attempts are not limited, and there is no login. It is asked fo
 a new setting needs one word in its route (`src/heatcut/app/admin.py`), and the interface asks for
 the PIN by itself. An unlocked browser locks again 10 minutes after its last change.
 
+## 2026-12-29: Several parts in a block are sliced as one shape
+
+Owner's wish. The first part stays where it was in the request, more of them are in `others`, so
+saved projects need no change. All outlines are continued to the two foam faces, and from there
+the slicer treats them as one shape with several outlines: one cut, the same checks. Parts that are
+narrower than the block come out longer and are trimmed by hand.
+
+## 2026-12-29: Parts are arranged by comparing pictures of them
+
+`slicer/arrange.py` tests all positions of a part at once with a Fourier transform, on three
+sections along the wire, so tapered parts can lie nose to tail. It places parts one by one and
+tries other orders and block heights for 4 seconds. That is not always the best arrangement, but
+close, and it works for every outline. Exact methods need a large library or much more time.
+
+## 2026-12-29: Text and drawings are flat shapes
+
+Five fonts are included, so that a project looks the same everywhere and works without internet.
+One of them joins its letters, so a word stays in one piece. Drawings are DXF (`ezdxf`) or SVG
+(`svgelements`) files. HeatCut keeps the outlines in the project, not the file. An outline inside
+another one is a hole, and lines whose ends are within 0.05 mm are joined, because CAD programs
+export single lines.
+
 ## 2026-12-29: The top is cut first, and thin places get less heat
 
 Owner's wish: a choice of the cutting order with an automatic default, gentler heat where the part

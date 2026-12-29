@@ -14,7 +14,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from heatcut.app.controller import ActiveJob, MachineController, Result
-from heatcut.app.library import CutRecord, LibraryStore, new_id
+from heatcut.app.library import CutRecord, LibraryStore, Project, new_id, step_files
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Installed, Updater
@@ -24,12 +24,14 @@ from heatcut.config import MachineConfig, iter_params, with_values
 from heatcut.edited import CutRequest, edited_job, with_program
 from heatcut.jobs import Job, JobError, max_wire_power
 from heatcut.kerf import KerfModel, load_materials
-from heatcut.slicer import SliceResult, SlicerService, StepFile, StepPart, to_job
+from heatcut.slicer import SliceRequest, SliceResult, SlicerService, StepFile, to_job
+from heatcut.slicer.models import ArrangeRequest, Drawing
 
 log = logging.getLogger(__name__)
 
 SIMULATOR_START_S = 10.0
 MAX_FILE_BYTES = 200_000_000
+MAX_DRAWING_BYTES = 30_000_000
 _KEPT_RESULTS = 16
 
 
@@ -158,6 +160,10 @@ class Core:
             self._results.popitem(last=False)
         return result
 
+    async def arrange(self, asked: ArrangeRequest) -> SliceRequest:
+        """New places for the parts of a block and a block that fits them."""
+        return await self._slicer.arrange(asked, self.config)
+
     async def job(self, request: CutRequest) -> Job:
         """The job for the machine. Raises `JobError` if it cannot be cut."""
         return self._to_job(request, await self.slice(request))
@@ -179,21 +185,36 @@ class Core:
 
     async def add_step_file(self, content: AsyncIterable[bytes]) -> tuple[str, StepFile]:
         """Keep an uploaded file if the slicer can read it. Returns its new name."""
-        self._files.mkdir(parents=True, exist_ok=True)
         name = f"{new_id()}.step"
         path = self._files / name
         try:
-            size = 0
-            with path.open("wb") as file:
-                async for part in content:
-                    size += len(part)
-                    if size > MAX_FILE_BYTES:
-                        raise JobError(f"The file is larger than {MAX_FILE_BYTES // 10**6} MB.")
-                    file.write(part)
+            await self._receive(content, path, MAX_FILE_BYTES)
             return name, await self.inspect(name)
         except BaseException:
             path.unlink(missing_ok=True)
             raise
+
+    async def read_drawing(self, content: AsyncIterable[bytes], name: str) -> Drawing:
+        """Outlines of an uploaded DXF or SVG file. The file itself is not kept."""
+        kind = Path(name).suffix.lower()
+        if kind not in (".dxf", ".svg"):
+            raise JobError("Only DXF and SVG drawings can be opened.")
+        path = self._files / f"{new_id()}{kind}"
+        try:
+            await self._receive(content, path, MAX_DRAWING_BYTES)
+            return await self._slicer.read_drawing(path, name)
+        finally:
+            path.unlink(missing_ok=True)
+
+    async def _receive(self, content: AsyncIterable[bytes], path: Path, most: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        size = 0
+        with path.open("wb") as file:
+            async for part in content:
+                size += len(part)
+                if size > most:
+                    raise JobError(f"The file is larger than {most // 10**6} MB.")
+                file.write(part)
 
     async def inspect(self, file: str) -> StepFile:
         if file not in self._inspected:
@@ -204,14 +225,25 @@ class Core:
                 self._inspected.popitem(last=False)
         return self._inspected[file]
 
+    def put_project(self, project: Project) -> None:
+        before = self._project(project.id)
+        self.library.put_project(project)
+        self._forget_files(before)
+
     def delete_project(self, id: str) -> None:
-        """Delete a project, and its STEP file unless a past cut still needs it."""
-        project = next((p for p in self.library.library.projects if p.id == id), None)
+        before = self._project(id)
         self.library.delete_project(id)
-        if project and isinstance(shape := project.spec.shape, StepPart):
-            if not self.library.uses_file(shape.file):
+        self._forget_files(before)
+
+    def _project(self, id: str) -> Project | None:
+        return next((p for p in self.library.library.projects if p.id == id), None)
+
+    def _forget_files(self, project: Project | None) -> None:
+        """Delete STEP files this project had, unless it, another one or a past cut needs them."""
+        for file in step_files(project.spec) if project else ():
+            if not self.library.uses_file(file):
                 with contextlib.suppress(OSError):
-                    (self._files / shape.file).unlink()
+                    (self._files / file).unlink()
 
     def estimate_kerf(self, material: str, speed: float, power: float) -> float:
         """Width of the melted gap in mm from textbook values, until a test cut was measured."""

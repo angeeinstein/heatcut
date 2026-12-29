@@ -6,7 +6,7 @@ import type { MachineState, Progress } from './api';
 import { post } from './api';
 import { CutDialog, type Cut } from './CutDialog';
 import { JOB_STATES, MachinePanel, MovePanel, WirePanel, useHeater, useIdle } from './machine';
-import { Icon, Panel, Seg, Thumbnail, clock, describe, sketch, timeOfDay } from './parts';
+import { Icon, Panel, Seg, Thumbnail, clock, describeAll, sketch, timeOfDay } from './parts';
 import { go, run, useStore } from './store';
 
 const STATES: Record<MachineState, string> = {
@@ -154,7 +154,7 @@ function Recent({ onCut }: { onCut: (cut: Cut) => void }) {
       {recent.map((p) => (
         <div className="li" key={p.id}>
           <Thumbnail points={p.sketch} />
-          <span style={{ flex: 1, minWidth: 0 }}>{p.spec.name}<br /><span className="mut small">{describe(p.spec.shape, p.source)}</span></span>
+          <span style={{ flex: 1, minWidth: 0 }}>{p.spec.name}<br /><span className="mut small">{describeAll(p.spec, p.source)}</span></span>
           <button className="btn" aria-label={`Cut ${p.spec.name}`} onClick={() => onCut({ spec: p.spec, project: p.id })}>Cut</button>
         </div>
       ))}

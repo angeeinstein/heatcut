@@ -342,3 +342,32 @@ def test_edited_gcode_is_checked_kept_and_cut(core: Core, client: TestClient) ->
     assert client.post("/api/job/start?project=p1", json=saved["spec"]).status_code == 204
     wait(client, job_active=True)
     assert core.controller.job and core.controller.job.program
+
+
+def test_parts_are_arranged_and_their_files_kept(
+    core: Core, client: TestClient, tmp_path: Path
+) -> None:
+    content = step_parts.write(tmp_path / "part.step", step_parts.box()).read_bytes()
+    file = client.post("/api/files", content=content).json()["file"]
+    part = {"shape": {"kind": "step", "file": file}}
+    asked = {**JOB, "others": [part]}
+    placed = client.post("/api/job/arrange", json={"request": asked}).json()
+    result = client.post("/api/job/preview", json=placed).json()
+    assert not [c for c in result["checks"] if c["level"] == "error"]
+    assert len(result["parts"]) == 2
+
+    path = next(tmp_path.rglob(file))
+    client.put("/api/projects", json={"id": "p", "spec": placed})
+    assert path.exists()
+    client.put("/api/projects", json={"id": "p", "spec": JOB})  # the part was removed
+    assert not path.exists()
+
+
+def test_drawing_becomes_outlines_and_is_not_kept(client: TestClient, tmp_path: Path) -> None:
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">'
+    svg += b'<rect width="40" height="20"/></svg>'
+    found = client.post("/api/drawing?name=plate.svg", content=svg).json()
+    assert found["size"] == pytest.approx([40, 20], abs=0.01)
+    assert found["shape"]["source"] == "plate.svg"
+    assert not list(tmp_path.rglob("*.svg"))
+    assert client.post("/api/drawing?name=plate.pdf", content=svg).status_code == 422

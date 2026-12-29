@@ -19,6 +19,7 @@ from heatcut.slicer.models import FirstSide, Point
 _CANDIDATES = 200
 _SPACING_MM = 1.0
 _APPROACH_MM = 6.0
+_UPRIGHT_MM = 0.05
 
 
 class NoRoute(ValueError):
@@ -168,7 +169,13 @@ def plan_route(
     if entry is None:
         sign = -1 if from_back else 1
         first = min(range(len(rings)), key=lambda i: float(np.min(sign * rings[i].at(0.5)[:, 0])))
-        at = int(np.argmin(sign * rings[first].at(0.5)[:, 0]))
+        # On an upright end, begin at the edge of the side that is cut first. The wire then goes
+        # straight on instead of turning at once, while it still trails behind.
+        middle = rings[first].at(0.5)
+        ahead = sign * middle[:, 0]
+        upright = np.flatnonzero(ahead < np.min(ahead) + _UPRIGHT_MM)
+        up = -1 if first_side == "underside" else 1
+        at = int(upright[np.argmax(up * middle[upright, 1])])
         approach = outside.ways(rings[first].left[at], rings[first].right[at])[int(from_back)]
     else:
         first = min(range(len(rings)), key=lambda i: _closest(rings[i], entry)[0])

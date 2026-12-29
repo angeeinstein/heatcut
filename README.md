@@ -107,7 +107,7 @@ uv run ruff check
 - `src/heatcut/backend/base.py`: interface every controller board (and the simulator) implements
 - [Control connection](docs/PROTOCOL.md): what HeatCut and the controller say to each other
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
-- `src/heatcut/slicer/`: from STEP files, wings and simple shapes to the path of the wire
+- `src/heatcut/slicer/`: from STEP files, wings, text and drawings to the path of the wire, also for several parts in one block
 - `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
 - `src/heatcut/edited.py`: checks programs that the user edited and writes them for the controller
 - `src/heatcut/app/admin.py`: the admin PIN, and how a new setting is protected with it

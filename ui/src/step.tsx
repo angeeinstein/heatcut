@@ -1,9 +1,10 @@
-// Opening STEP files.
+// Opening STEP files and drawings.
 import { useRef } from 'react';
 import { mdiFileUploadOutline } from '@mdi/js';
-import type { Block, Job, JobSpec, StepFile } from './api';
+import type { Block, Job, JobSpec, Shape, StepFile, StepShape } from './api';
 import { CORNER_BOW, LESS_IF_THIN, newId, post, put } from './api';
 import { Icon, sketch } from './parts';
+import { readDrawing } from './BlockParts';
 import { go, showError, useStore } from './store';
 
 const up = (value: number, step: number) => Math.ceil(value / step - 1e-9) * step;
@@ -13,27 +14,41 @@ export const roomy = (smallest: Block, x: number): Block => ({
   x, length: up(smallest.length, 10), height: up(smallest.height, 10), width: Math.round(smallest.width * 10) / 10,
 });
 
-/** Uploads a STEP file, makes a project of it and opens it. */
-export async function openStep(file: File): Promise<void> {
+/** Plenty of foam, to find out how much a flat shape needs. The width is a usual thickness for letters. */
+export const FLAT_ROOM: Block = { x: 300, length: 1500, height: 400, width: 100 };
+
+/** Uploads a STEP file and chooses the first body that can be cut. */
+export async function uploadStep(file: File): Promise<{ shape: StepShape; size: [number, number, number] }> {
+  const content = await post<StepFile>('/files', file);
+  const body = Math.max(0, content.bodies.findIndex((b) => b.directions.some((d) => d.cuttable)));
+  return {
+    shape: { kind: 'step', file: content.file, body, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
+    size: content.bodies[body]!.directions[0]?.size ?? content.bodies[body]!.size,
+  };
+}
+
+/** Reads a STEP file or a drawing, makes a project of it and opens it. */
+export async function openFile(file: File): Promise<void> {
   if (useStore.getState().opening) return;
-  if (!/\.(step|stp)$/i.test(file.name)) {
-    showError('Only STEP files (.step or .stp) can be opened.');
+  const flat = /\.(dxf|svg)$/i.test(file.name);
+  if (!flat && !/\.(step|stp)$/i.test(file.name)) {
+    showError('Only STEP files (.step or .stp) and drawings (.dxf or .svg) can be opened.');
     return;
   }
   useStore.setState({ opening: true });
   try {
-    const content = await post<StepFile>('/files', file);
-    const best = Math.max(0, content.bodies.findIndex((b) => b.directions.some((d) => d.cuttable)));
+    const { shape, size: [length, width, height] }: { shape: Shape; size: [number, number, number] } = flat
+      ? await readDrawing(file).then((d) => ({ shape: d.shape, size: [d.size[0], FLAT_ROOM.width, d.size[1]] }))
+      : await uploadStep(file);
     const material = useStore.getState().library?.materials[0];
     const base = {
       name: file.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Part',
-      shape: { kind: 'step', file: content.file, body: best, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
+      shape,
       panel: 0, placement: { x: 0, z: 0 },
       cutting: { speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0, less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
     } satisfies Omit<JobSpec, 'block'>;
     // Without an answer the part cannot be cut like this. Prepare then shows why and what can be changed.
-    const job = await post<Job>('/job/preview', { ...base, block: null }).catch(() => null);
-    const [length, width, height] = content.bodies[best]!.directions[0]?.size ?? content.bodies[best]!.size;
+    const job = await post<Job>('/job/preview', { ...base, block: flat ? FLAT_ROOM : null }).catch(() => null);
     const block = roomy(job?.smallest_block ?? { x: 0, length: length + 16, width, height: height + 16 }, 300);
     const id = newId();
     await put('/projects', {
@@ -53,14 +68,14 @@ export function OpenButton({ className = 'btn pri' }: { className?: string }) {
   return (
     <>
       <button className={className} disabled={opening} onClick={() => input.current?.click()}>
-        <Icon path={mdiFileUploadOutline} />{opening ? 'Reading the file…' : 'Open STEP file'}
+        <Icon path={mdiFileUploadOutline} />{opening ? 'Reading the file…' : 'Open file'}
       </button>
       <input
-        ref={input} type="file" accept=".step,.stp" hidden aria-label="STEP file"
+        ref={input} type="file" accept=".step,.stp,.dxf,.svg" hidden aria-label="STEP file or drawing"
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (file) void openStep(file);
+          if (file) void openFile(file);
         }}
       />
     </>
