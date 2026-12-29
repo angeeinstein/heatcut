@@ -15,8 +15,10 @@ from heatcut.slicer.models import (
     AirfoilPoints,
     NacaAirfoil,
     Outline,
+    Text,
     WingPanel,
 )
+from heatcut.slicer.text import text_outlines
 
 _POINTS_PER_SIDE = 80
 _CIRCLE_POINTS = 180
@@ -100,7 +102,7 @@ def _wing(shape: WingPanel) -> list[RingPair]:
     return [RingPair(left, right)]
 
 
-def flat_outline(shape: Outline | Rectangle | Circle) -> list[RingPair]:
+def flat_outline(shape: Outline | Text | Rectangle | Circle) -> list[RingPair]:
     if isinstance(shape, Rectangle):
         x, z = shape.length / 2, shape.height / 2
         rings = [np.array([(-x, -z), (x, -z), (x, z), (-x, z)])]
@@ -108,7 +110,10 @@ def flat_outline(shape: Outline | Rectangle | Circle) -> list[RingPair]:
         angles = np.linspace(0, 2 * math.pi, _CIRCLE_POINTS, endpoint=False)
         rings = [shape.diameter / 2 * np.column_stack([np.cos(angles), np.sin(angles)])]
     else:
-        rings = [without_repeats(np.array(ring)) for ring in shape.rings]
+        if isinstance(shape, Text):
+            rings = text_outlines(shape)
+        else:
+            rings = [without_repeats(np.array(ring) * shape.scale) for ring in shape.rings]
         if any(len(ring) < 3 or abs(signed_area(ring)) < 1e-6 for ring in rings):
             raise JobError("Every outline must enclose an area.")
         lines = [LinearRing(ring) for ring in rings]
@@ -119,5 +124,5 @@ def flat_outline(shape: Outline | Rectangle | Circle) -> list[RingPair]:
     return [RingPair(ring, ring, hole) for ring, hole in nested(rings)]
 
 
-def parametric(shape: WingPanel | Outline | Rectangle | Circle) -> list[RingPair]:
+def parametric(shape: WingPanel | Outline | Text | Rectangle | Circle) -> list[RingPair]:
     return _wing(shape) if isinstance(shape, WingPanel) else flat_outline(shape)

@@ -17,7 +17,16 @@ from heatcut.axes import AxisPosition
 from heatcut.config import MachineConfig
 from heatcut.jobs import CLEARANCE_MM, MIN_WALL_MM, Block, max_wire_power
 from heatcut.limits import check_position
-from heatcut.slicer.models import Check, FoamTest, PanelInfo, Point, Ring, SliceRequest, SliceResult
+from heatcut.slicer.models import (
+    Check,
+    CutPart,
+    FoamTest,
+    PanelInfo,
+    Point,
+    Ring,
+    SliceRequest,
+    SliceResult,
+)
 
 THICKNESS_MM = 10.0
 THIN_MM = 5.0
@@ -123,9 +132,10 @@ def plan_foam_test(request: SliceRequest, test: FoamTest, config: MachineConfig)
     lengths = [math.dist(a, b) for a, b in zip(points, points[1:], strict=False)]
     rings = tuple(Ring(left=t, right=t, hole=False) for t in targets)
     start = points[1] if len(points) > 1 else (block.x, block.height)
+    panels = (PanelInfo(width=block.width, starts_at=0, deviation=0),)
     return SliceResult(
         checks=checks,
-        panels=(PanelInfo(width=block.width, starts_at=0, deviation=0),),
+        panels=panels,
         panel=0,
         block=block,
         smallest_block=block.model_copy(
@@ -139,6 +149,7 @@ def plan_foam_test(request: SliceRequest, test: FoamTest, config: MachineConfig)
         part_left_y=0,
         part_width=block.width,
         target=rings,
+        parts=(CutPart(left_y=0, width=block.width, rings=rings, panels=panels),),
         foam_target=rings,
         entry=(start, start),
         slits=(),

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -34,7 +34,7 @@ from heatcut.jobs import Block, JobError, blocked_approach, build_program, max_w
 from heatcut.kerf import load_materials
 from heatcut.limits import wire_extension
 from heatcut.slicer import FoamTest, SliceResult, parse_airfoil
-from heatcut.slicer.models import AirfoilPoints
+from heatcut.slicer.models import AirfoilPoints, ArrangeRequest, Drawing
 
 SEND_TIMEOUT_S = 2.0
 
@@ -274,7 +274,7 @@ def _routes(core: Core) -> APIRouter:
 
     @router.put("/projects")
     async def put_project(project: Project) -> Response:
-        core.library.put_project(project)
+        core.put_project(project)
         return Response(status_code=204)
 
     @router.delete("/projects/{id}")
@@ -348,6 +348,11 @@ def _routes(core: Core) -> APIRouter:
         """Also answers if the job cannot be cut: the checks say why."""
         return _slice_message(spec, await core.slice(spec))
 
+    @router.post("/job/arrange")
+    async def arrange(asked: ArrangeRequest) -> dict[str, Any]:
+        """The same job with new places for its parts and a block that fits them."""
+        return (await core.arrange(asked)).model_dump()
+
     @router.post("/job/program")
     async def program(spec: CutRequest) -> dict[str, str]:
         if spec.gcode is not None:
@@ -378,6 +383,11 @@ def _routes(core: Core) -> APIRouter:
         if not re.fullmatch(r"[A-Za-z0-9-]{1,64}\.step", file):
             raise JobError("This is not a file of HeatCut.")
         return {"file": file, **(await core.inspect(file)).model_dump()}
+
+    @router.post("/drawing")
+    async def drawing(request: Request, name: Annotated[str, Query(max_length=200)]) -> Drawing:
+        """Upload a DXF or SVG file as the body of the request, and get its outlines."""
+        return await core.read_drawing(request.stream(), name)
 
     @router.post("/airfoil")
     async def airfoil(file: AirfoilFile) -> AirfoilPoints:

@@ -13,6 +13,10 @@ Point = tuple[float, float]
 Vector = tuple[float, float, float]
 
 
+MAX_PARTS = 40
+"""In one block."""
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -86,6 +90,35 @@ class Outline(_Model):
         Field(min_length=1, max_length=200),
     ]
     """Closed outlines in mm. Rings inside others are holes."""
+    scale: Annotated[float, Field(gt=0, le=1000)] = 1
+    source: Annotated[str, Field(max_length=200)] = ""
+    """Name of the drawing it came from, as the user knows it."""
+
+
+class Drawing(_Model):
+    """What was found in a 2D drawing."""
+
+    shape: Outline
+    size: tuple[float, float]
+    """Length and height in mm."""
+    ignored: str = ""
+    """What was left out, for the user."""
+
+
+Font = Literal["roboto", "fredoka", "anton", "lora", "pacifico"]
+
+
+class Text(_Model):
+    """Letters, the same on both ends. All outlines that touch become one piece."""
+
+    kind: Literal["text"] = "text"
+    text: Annotated[str, Field(min_length=1, max_length=100)]
+    """May have several lines."""
+    font: Font = "roboto"
+    height: Annotated[float, Field(gt=0, le=2000)] = 80
+    """Of a capital letter, in mm."""
+    spacing: Annotated[float, Field(ge=-100, le=500)] = 0
+    """Added between two letters, in mm."""
 
 
 class TestStrip(_Model):
@@ -111,16 +144,37 @@ class FoamTest(_Model):
 
 
 SliceShape = Annotated[
-    StepPart | WingPanel | Outline | Rectangle | Circle | FoamTest, Field(discriminator="kind")
+    StepPart | WingPanel | Outline | Text | Rectangle | Circle | FoamTest,
+    Field(discriminator="kind"),
 ]
 
 
 class Placement(_Model):
-    """Where the part lies in the block. Without values it is centred."""
+    """Where and how a part lies in the block. Without values it is centred.
+
+    With several parts, x and z go from the middle of the block to the middle of the part.
+    First the part is mirrored, then turned around on the table, then around the wire.
+    """
 
     x: float = 0
     z: float = 0
     """Shift from the centred position in mm."""
+    turn: Annotated[float, Field(ge=-360, le=360)] = 0
+    """Around the wire in degrees, counter-clockwise as seen from the left."""
+    flip: bool = False
+    """Turned around on the table, so that the left end is on the right."""
+    mirror: bool = False
+    """The mirror image along the travel, for example the other half of a wing."""
+
+
+class BlockPart(_Model):
+    """One more part in the same block."""
+
+    name: Annotated[str, Field(max_length=200)] = ""
+    """Of the file it was made from, as the user knows it."""
+    shape: SliceShape
+    panel: Annotated[int, Field(ge=0)] = 0
+    placement: Placement = Placement()
 
 
 class Cutting(_Model):
@@ -157,6 +211,8 @@ class SliceRequest(_Model):
     block: Block | None = None
     """None uses the smallest block that works."""
     placement: Placement = Placement()
+    others: Annotated[tuple[BlockPart, ...], Field(max_length=MAX_PARTS - 1)] = ()
+    """More parts that are cut from the same block."""
     cutting: Cutting
     entry: Point | None = None
     """Near which point the wire first meets the part. None is the front, at the lowest x.
@@ -171,12 +227,31 @@ class SliceRequest(_Model):
     """For holes without one, the shortest way is used."""
 
     @property
+    def parts(self) -> tuple[BlockPart, ...]:
+        """All parts in the block, the first one included."""
+        first = BlockPart(shape=self.shape, panel=self.panel, placement=self.placement)
+        return (first, *self.others)
+
+    @property
     def power(self) -> float:
         return self.cutting.power
 
     @property
     def speed(self) -> float:
         return self.cutting.speed
+
+
+class ArrangeRequest(_Model):
+    request: SliceRequest
+    parts: tuple[Annotated[int, Field(ge=0)], ...] | None = None
+    """Only these may be moved, counted as in `SliceRequest.parts`. None moves all of them,
+    an empty list only fits the block to them."""
+    keep_height: bool = False
+    """The block keeps its height, and only its length changes."""
+    may_turn: bool = True
+    """Parts may be turned around on the table and upside down to save foam."""
+    spacing: Annotated[float, Field(ge=0, le=100)] = 5
+    """Foam between two parts in mm, melted gaps included."""
 
 
 class Check(_Model):
@@ -200,6 +275,18 @@ class Ring(_Model):
     hole: bool
 
 
+class CutPart(_Model):
+    """One finished part."""
+
+    left_y: float
+    """Where its left end lies along the wire, measured from the left foam face."""
+    width: float
+    rings: tuple[Ring, ...]
+    """Outlines at its own ends."""
+    panels: tuple[PanelInfo, ...]
+    """All panels of the shape it belongs to."""
+
+
 class Slit(_Model):
     """The cut through the part to a hole, from the other outline to the hole."""
 
@@ -219,8 +306,10 @@ class SliceResult(_Model):
     part_left_y: float
     """Where the left end of the part lies along the wire, measured from the left foam face."""
     part_width: float
+    """With several parts, these two are the whole width of the block."""
     target: tuple[Ring, ...]
-    """Outlines of the finished part at its own ends."""
+    """Outlines of the finished part at its own ends. With several parts, on the foam faces."""
+    parts: tuple[CutPart, ...]
     foam_target: tuple[Ring, ...]
     """The same on the foam faces. Differs only if the block is wider than the part."""
     entry: tuple[Point, Point]

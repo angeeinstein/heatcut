@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { mdiClose, mdiFileUploadOutline } from '@mdi/js';
-import type { Airfoil, Job, JobSpec, Shape, StepFile, StepShape, WingShape } from './api';
+import type { Airfoil, BlockPart, Font, Job, OutlineShape, Shape, StepFile, StepShape, TextShape, WingShape } from './api';
 import { get, post } from './api';
 import { Field, Icon, NumberField } from './parts';
+import { readDrawing } from './BlockParts';
 import { run, showError } from './store';
 
 type Set<T> = (changes: Partial<T>) => void;
@@ -11,12 +12,66 @@ export function ShapeFields({ shape, onChange }: { shape: Exclude<Shape, StepSha
   if (shape.kind === 'circle') {
     return <NumberField label="Diameter" unit="mm" value={shape.diameter} onChange={(diameter) => onChange({ ...shape, diameter })} />;
   }
+  if (shape.kind === 'text') return <TextFields shape={shape} set={(changes) => onChange({ ...shape, ...changes })} />;
+  if (shape.kind === 'outline') return <DrawingFields shape={shape} onChange={onChange} />;
   if (shape.kind === 'wing_panel') return <Wing shape={shape} set={(changes) => onChange({ ...shape, ...changes })} />;
   return (
     <div className="g2">
       <NumberField label="Length" unit="mm" value={shape.length} onChange={(length) => onChange({ ...shape, length })} />
       <NumberField label="Height" unit="mm" value={shape.height} onChange={(height) => onChange({ ...shape, height })} />
     </div>
+  );
+}
+
+const FONTS: [Font, string][] = [
+  ['roboto', 'Plain'], ['fredoka', 'Rounded'], ['anton', 'Heavy'], ['lora', 'Serif'], ['pacifico', 'Handwriting, joined'],
+];
+
+function TextFields({ shape, set }: { shape: TextShape; set: Set<TextShape> }) {
+  return (
+    <>
+      <textarea className="box" style={{ minHeight: 64 }} aria-label="Text" maxLength={100} value={shape.text} onChange={(e) => set({ text: e.target.value })} />
+      <label className="fd">
+        <span>Letters</span>
+        {/* Joined letters only hold together without a gap between them. */}
+        <select value={shape.font} onChange={(e) => set({ font: e.target.value as Font, ...(e.target.value === 'pacifico' ? { spacing: 0 } : {}) })}>
+          {FONTS.map(([font, name]) => <option key={font} value={font}>{name}</option>)}
+        </select>
+      </label>
+      <div className="g2">
+        <NumberField label="Letter height" unit="mm" value={shape.height} onChange={(height) => set({ height })} />
+        <NumberField label="Extra gap" unit="mm" value={shape.spacing} onChange={(spacing) => set({ spacing })} />
+      </div>
+    </>
+  );
+}
+
+/** The size of a drawing is changed as a whole, so that it keeps its shape. */
+function DrawingFields({ shape, onChange }: { shape: OutlineShape; onChange: (shape: Shape) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const size = [0, 1].map((k) => {
+    const values = shape.rings.flatMap((ring) => ring.map((p) => p[k]!));
+    return values.reduce((a, b) => Math.max(a, b)) - values.reduce((a, b) => Math.min(a, b));
+  });
+  const shown = (k: number) => Math.round(size[k]! * shape.scale * 10) / 10;
+  const scaled = (k: number) => (to: number) => { if (to !== shown(k)) onChange({ ...shape, scale: to / size[k]! }); };
+  return (
+    <>
+      <p className="mut small name">{shape.source}</p>
+      <div className="g2">
+        <NumberField label="Length" unit="mm" value={shown(0)} onChange={scaled(0)} />
+        <NumberField label="Height" unit="mm" value={shown(1)} onChange={scaled(1)} />
+      </div>
+      <button className="btn" onClick={() => input.current?.click()}><Icon path={mdiFileUploadOutline} />Another drawing</button>
+      <input
+        ref={input} type="file" accept=".dxf,.svg" hidden aria-label="Drawing"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void run(async () => onChange((await readDrawing(file)).shape));
+        }}
+      />
+    </>
   );
 }
 
@@ -65,15 +120,14 @@ function AirfoilField({ label, airfoil, onChange }: { label: string; airfoil: Ai
 const mm = (value: number) => Number(value.toFixed(1));
 
 /** Which body of the file is cut, and how it lies on the table. */
-export function StepFields({ spec, shape, job, source, change }: {
-  spec: JobSpec; shape: StepShape; job: Job | null; source: string; change: Set<JobSpec>;
+export function StepFields({ shape, panel, panels, source, change }: {
+  shape: StepShape; panel: number; panels: Job['panels']; source: string; change: Set<BlockPart>;
 }) {
   const [content, setContent] = useState<StepFile | null>(null);
   useEffect(() => { get<StepFile>(`/files/${shape.file}`).then(setContent, showError); }, [shape.file]);
   const set: Set<StepShape> = (changes) => change({ shape: { ...shape, ...changes }, panel: 0 });
   const directions = content?.bodies[shape.body]?.directions ?? [];
   const chosen = shape.wire_axis ? directions.findIndex((d) => String(d.wire_axis) === String(shape.wire_axis)) : 0;
-  const panels = job?.panels ?? [];
   return (
     <>
       <p className="mut small name">{source}</p>
@@ -93,15 +147,18 @@ export function StepFields({ spec, shape, job, source, change }: {
       )}
       {panels.length > 1 && (
         <Select
-          label="Panel" value={spec.panel} onChange={(panel) => change({ panel })}
+          label="Panel" value={panel} onChange={(panel) => change({ panel })}
           options={panels.map((p, i) => [i, `${i + 1} of ${panels.length}, ${mm(p.width)} mm wide`])}
         />
       )}
-      <NumberField label="Turn around the wire" unit="°" value={shape.roll} onChange={(roll) => set({ roll })} />
+      {/* Older projects turn the part here, newer ones in its position. */}
+      {shape.roll !== 0 && <NumberField label="Turned in the file" unit="°" value={shape.roll} onChange={(roll) => set({ roll })} />}
       <NumberField label="Largest deviation of the straight wire" unit="mm" value={shape.tolerance ?? 0.2} onChange={(tolerance) => set({ tolerance })} />
-      <label className="row" style={{ cursor: 'pointer' }}>
-        <input type="checkbox" checked={shape.swap_ends} onChange={(e) => set({ swap_ends: e.target.checked })} />Exchange left and right
-      </label>
+      {shape.swap_ends && (
+        <label className="row" style={{ cursor: 'pointer' }}>
+          <input type="checkbox" checked onChange={() => set({ swap_ends: false })} />Exchange left and right
+        </label>
+      )}
       <label className="row" style={{ cursor: 'pointer' }}>
         <input type="checkbox" checked={shape.silhouette} onChange={(e) => set({ silhouette: e.target.checked })} />Cut only the outline
       </label>

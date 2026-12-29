@@ -45,6 +45,9 @@ _FREE_RETURN = 50.0
 _SLOT_SHAPE = math.pi / 2
 """Relates growth in width to melted area, for a round end of the slot."""
 
+_SCRAP = 0.05
+"""A cross-section smaller than this share of the one around it does not belong to it."""
+
 
 class FoamBlock(BaseModel):
     """A block lying on the table, centred along the wire. Sizes in mm."""
@@ -446,13 +449,26 @@ class Cutting:
             return node
 
         # Each cross-section belongs to the neighbour that covers most of it. This also joins
-        # parts that split or merge along the wire.
+        # parts that split or merge along the wire. A small one inside a much larger one is
+        # something else: on a tapered part, scraps lie in another place on each section.
         for i in range(len(sections) - 1):
+            alone: dict[int, list[int]] = {i: [], i + 1: []}
             for here, there in ((i, i + 1), (i + 1, i)):
                 for j, polygon in enumerate(sections[here]):
                     shared = [polygon.intersection(other).area for other in sections[there]]
-                    if shared and max(shared) > 0.5 * polygon.area:
-                        group[root((there, shared.index(max(shared))))] = root((here, j))
+                    most = max(shared, default=0.0)
+                    k = shared.index(most) if shared else 0
+                    if most > 0.5 * polygon.area and most > _SCRAP * sections[there][k].area:
+                        group[root((there, k))] = root((here, j))
+                    else:
+                        alone[here].append(j)
+            # Scraps keep their order along the travel.
+            left = sorted(alone[i], key=lambda j: sections[i][j].centroid.x)  # noqa: B023
+            right = sorted(alone[i + 1], key=lambda k: sections[i + 1][k].centroid.x)  # noqa: B023
+            if len(left) == len(right):
+                for j, k in zip(left, right, strict=True):
+                    if 0.4 < sections[i][j].area / sections[i + 1][k].area < 2.5:
+                        group[root((i + 1, k))] = root((i, j))
         found: dict[tuple[int, int], list[list[Polygon]]] = {}
         for i, j in nodes:
             parts = found.setdefault(root((i, j)), [[] for _ in sections])
