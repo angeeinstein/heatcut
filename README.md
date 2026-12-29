@@ -71,15 +71,15 @@ uv run heatcut
 ```
 
 Then open http://localhost:8000. Homing takes a minute or two, like on a real machine. The
-simulator's own view (Machine > Open the simulator's own view) can speed up time and cause faults.
+simulator's own view (Settings > Connection > Open in a new tab) can speed up time and cause faults.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `HEATCUT_HOST` | `127.0.0.1` | `0.0.0.0` makes it reachable from other devices. There is no login, so only do this in a network you trust |
 | `HEATCUT_PORT` | `8000` | |
-| `HEATCUT_DATA_DIR` | `data/` in the repository | Settings |
+| `HEATCUT_DATA_DIR` | `data/` in the repository | Settings, projects, materials, quick actions, history of cuts and changed machine values |
 | `HEATCUT_UI_DIR` | `ui/dist` in the repository | Built browser interface |
-| `HEATCUT_MACHINE_CONFIG` | built-in `machine.toml` | Machine values |
+| `HEATCUT_MACHINE_CONFIG` | built-in `machine.toml` | Default machine values; changes made in the settings are kept in the data directory |
 | `HEATCUT_UPDATE_STATUS` | not set | Set by the installer; shows the update button |
 
 ## Development
@@ -99,6 +99,7 @@ uv run ruff check
 - [Control connection](docs/PROTOCOL.md): what HeatCut and the controller say to each other
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
 - `src/heatcut/jobs.py`: from a shape to the path of the wire
+- `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
 - `install.sh`, `heatcut`, `ansible/`: installer and updates; check changes with `shellcheck install.sh heatcut`
   and `ansible-lint -c ansible/ansible-lint.yml ansible/site.yml`

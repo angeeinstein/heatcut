@@ -6,7 +6,7 @@ import type { MachineState, Progress } from './api';
 import { post } from './api';
 import { CutDialog, type Cut } from './CutDialog';
 import { JOB_STATES, MachinePanel, MovePanel, WirePanel, useHeater, useIdle } from './machine';
-import { Icon, Panel, Seg, Thumbnail, clock, describe } from './parts';
+import { Icon, Panel, Seg, Thumbnail, clock, describe, timeOfDay } from './parts';
 import { go, run, useStore } from './store';
 
 const STATES: Record<MachineState, string> = {
@@ -48,7 +48,7 @@ function Status() {
           <circle cx="13" cy="13" r="10" fill="none" strokeWidth="4" style={{ stroke: 'var(--b)' }} />
           <circle cx="13" cy="13" r="10" fill="none" strokeWidth="4" strokeDasharray={`${part * ring} ${ring}`} transform="rotate(-90 13 13)" style={{ stroke: 'var(--ac)' }} />
         </svg>
-        <h2 role="status" data-state={machine?.state} className="name">{text}{progress && `, ${Math.floor(part * 100)} %`}</h2>
+        <h2 role="status" className="name">{text}{progress && `, ${Math.floor(part * 100)} %`}</h2>
         {moving && !cutting && <button className="btn" onClick={() => run(() => post('/cancel'))}>Stop</button>}
       </header>
       {cutting ? <Running progress={progress} state={machine.state} />
@@ -104,7 +104,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
 function Numbers({ progress }: { progress: Progress | null }) {
   const heater = useHeater();
   const speed = useStore((s) => s.job?.spec.speed);
-  const doneAt = progress && new Date(Date.now() + progress.remaining * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const doneAt = progress && timeOfDay(new Date(Date.now() + progress.remaining * 1000));
   const numbers = [
     ['Speed', progress && speed ? `${((speed * progress.speed_percent) / 100).toFixed(1)} mm/s` : '–'],
     ['Power', heater.power], ['Voltage', heater.voltage], ['Current', heater.current],

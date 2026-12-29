@@ -6,7 +6,7 @@ import { ActionDialog } from './ActionDialog';
 import type { Axis } from './api';
 import { AXES, post } from './api';
 import { AXIS_NAMES, HomeButton, MachinePanel, PositionForm, useHeater, useIdle } from './machine';
-import { Icon, NumberField, Panel } from './parts';
+import { Icon, NumberField, Panel, timeOfDay } from './parts';
 import { run, sendLine, useStore } from './store';
 
 export const Advanced = () => (
@@ -93,7 +93,7 @@ function Console() {
       <div className="con" role="log">
         {shown.map((entry) => (
           <div key={entry.id}>
-            <time>{new Date(entry.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+            <time>{timeOfDay(new Date(entry.time * 1000))}</time>
             {entry.kind === 'sent'
               ? <button className="c" title="Use again" onClick={() => { setLine(entry.text); input.current?.focus(); }}>{entry.text}</button>
               : <span className={entry.kind === 'error' ? 'e' : ''}>{entry.text}</span>}

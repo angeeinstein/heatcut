@@ -121,10 +121,12 @@ export const duration = (seconds: number) => {
   return minutes < 1 ? `${Math.round(seconds)} s` : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
 
+export const timeOfDay = (date: Date) => date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
 export const day = (time: number) => {
   const date = new Date(time * 1000);
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 86_400_000);
-  const at = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const at = timeOfDay(date);
   return days === 0 ? `Today, ${at}` : days === 1 ? `Yesterday, ${at}` : date.toLocaleDateString();
 };
 

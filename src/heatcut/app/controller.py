@@ -551,7 +551,7 @@ class MachineController:
         if self.active:
             self.active.cancelled = True
         await self._backend.cancel()
-        self._event("warning", "Cancelled.")
+        self._event("info", "Cancelled.")
 
     async def emergency_stop(self) -> None:
         """Always sent, whatever state we believe the machine is in."""
