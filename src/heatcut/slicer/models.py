@@ -115,6 +115,14 @@ class Cutting(_Model):
     """Share of the power that is reduced along with the mean speed of the wire."""
 
 
+class FoamSize(_Model):
+    """A sheet or block as it is bought. Blocks are cut from it lying flat."""
+
+    length: Size
+    width: Size
+    height: Size
+
+
 class HoleEntry(_Model):
     """Where the wire leaves another outline to reach a hole."""
 
@@ -129,6 +137,10 @@ class SliceRequest(_Model):
     shape: SliceShape
     panel: Annotated[int, Field(ge=0)] = 0
     """Which panel to cut if the part is split. Panels are numbered from the left end."""
+    cut: Literal["shape", "ends"] = "shape"
+    """What this cut makes. Slanted ends are cut first, with the block turned a quarter turn."""
+    foam: FoamSize | None = None
+    """Parts are split so that each block can be cut from this. None allows any size."""
     block: Block | None = None
     """None uses the smallest block that works."""
     placement: Placement = Placement()
@@ -167,6 +179,31 @@ class PanelInfo(_Model):
     """Distance from the left end of the whole part."""
     deviation: float
     """How far a straight wire is from the real surface at most, in mm."""
+    block: Block | None = None
+    """The smallest one for this panel. None where only the direction is judged."""
+    left_slant: float = 0
+    """Degrees between the end and a square one. 0 is a square end, which needs no cut."""
+    right_slant: float = 0
+    seen_from_above: tuple[Point, ...] = ()
+    """Four corners: x along the travel, and the distance from the left end of the whole part."""
+
+
+class End(_Model):
+    """A slanted end: distance along the wire from the left foam face, for a point x, z."""
+
+    offset: float
+    by_x: float
+    by_z: float
+
+
+class Pin(_Model):
+    x: float
+    y: float
+    """From the left end of the wire."""
+    row: int
+    """Along the travel, counted from 1."""
+    hole: int
+    """Along the wire, counted from 1."""
 
 
 class Ring(_Model):
@@ -190,7 +227,14 @@ class SliceResult(_Model):
     panels: tuple[PanelInfo, ...]
     panel: int
     block: Block
+    """As it lies on the table for this cut."""
+    upright_block: Block
+    """As it lies for cutting the shape. The request holds this one."""
     smallest_block: Block
+    pins: tuple[Pin, ...] = ()
+    """Pins to push the block against. Empty if the table has none, or none fit."""
+    ends: tuple[End | None, End | None] = (None, None)
+    """Slanted left and right end, in the position for cutting the shape."""
     part_left_y: float
     """Where the left end of the part lies along the wire, measured from the left foam face."""
     part_width: float

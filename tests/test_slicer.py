@@ -330,7 +330,8 @@ def test_directions_that_can_be_cut(name: str, files: Path) -> None:
     assert len(along.panels) == expected or name == "curved_wing" and len(along.panels) > 1
     assert bool(along.reason) != along.cuttable
     assert all(panel.deviation <= 0.2 for panel in along.panels)
-    if name not in ("box", "letter", "sphere"):
+    # The boxes with slanted ends can lie on their side, where no end needs a cut of its own.
+    if name not in ("box", "letter", "sphere", "slanted_box", "steep_box"):
         assert body.directions[0] == along
     assert max(body.mesh.indices) < len(body.mesh.positions) // 3
 

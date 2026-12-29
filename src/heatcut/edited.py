@@ -354,7 +354,7 @@ def edited_job(request: CutRequest, result: SliceResult, config: MachineConfig) 
     assert request.gcode is not None
     program = read_program(config, result.block, request.gcode)
     return Job(
-        spec=request.model_copy(update={"block": result.block}),
+        spec=request.model_copy(update={"block": result.upright_block}),
         left_face=result.path_left,
         right_face=result.path_right,
         start=program.start,
@@ -363,4 +363,5 @@ def edited_job(request: CutRequest, result: SliceResult, config: MachineConfig) 
         heat_time=program.heat_time,
         program=program.gcode,
         lines=program.lines,
+        turned_block=result.block if request.cut == "ends" else None,
     )

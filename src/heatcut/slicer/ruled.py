@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -18,6 +18,7 @@ from shapely.geometry import LinearRing, Polygon
 
 from heatcut.slicer.contours import Array, Indices, RingPair, nested, pair_rings
 from heatcut.slicer.models import Vector
+from heatcut.slicer.slants import Slant, find_slant, longer, region, still_there
 from heatcut.slicer.step import Solid
 
 TOLERANCE_MM = 0.2
@@ -38,7 +39,10 @@ class Panel:
     """y of the left end, from the left end of the part."""
     width: float
     rings: list[RingPair]
+    """With slanted ends, the shape goes on to where a square end would be."""
     deviation: float
+    left_slant: Slant | None = None
+    right_slant: Slant | None = None
 
 
 def turned(solid: Solid, axis: Vector, roll: float, swap_ends: bool) -> tuple[Array, Array]:
@@ -241,20 +245,73 @@ def find_panels(
     """Straight panels from the left end to the right one. Raises `NotCuttable`."""
     points, corners = turned(solid, axis, roll, swap_ends)
     body = _Body(points, solid.triangles, tolerance)
-    whole = body.panel(0, body.width)
+    slants = [find_slant(points, solid.triangles, side) for side in (-1, 1)]
+    if any(slants):
+        return _with_slants(body, corners, max_panels, slants[0], slants[1])
+    return _between(body, corners, 0, body.width, max_panels)
+
+
+def _with_slants(
+    body: _Body,
+    corners: Array,
+    max_panels: int,
+    left: tuple[Slant, float] | None,
+    right: tuple[Slant, float] | None,
+) -> list[Panel]:
+    """Split the stretch with the full outline, then continue it to both ends."""
+    start, end = left[1] if left else 0.0, right[1] if right else body.width
+    if end - start < MIN_PANEL_MM:
+        raise NotCuttable("Its ends are slanted so much that no full cross-section is left.")
+    panels = _between(body, corners, start, end, max_panels)
+    if left:
+        first = panels[0]
+        panels[0] = Panel(
+            0,
+            first.start + first.width,
+            longer(first.rings, start / first.width, 0),
+            first.deviation,
+            left_slant=left[0],
+        )
+    if right:
+        last = panels[-1]
+        panels[-1] = replace(
+            last,
+            width=body.width - last.start,
+            rings=longer(last.rings, 0, (body.width - end) / last.width),
+            right_slant=right[0],
+        )
+    for slant, side, panel, begin in ((left, -1, panels[0], 0.0), (right, 1, panels[-1], end)):
+        if slant is None:
+            continue
+        length = start if side < 0 else body.width - end
+        for share in _BETWEEN:
+            y = begin + share * length
+            rings = [(r.at((y - panel.start) / panel.width), r.hole) for r in panel.rings]
+            wanted = region(rings).intersection(still_there(slant[0], side, y))
+            wrong = wanted.symmetric_difference(region(body.section(y)))
+            if not wrong.buffer(-max(body.tolerance, TOLERANCE_MM)).is_empty:
+                raise NotCuttable("Its shape changes near a slanted end.")
+    return panels
+
+
+def _between(
+    body: _Body, corners: Array, first: float, last: float, max_panels: int
+) -> list[Panel]:
+    """Straight panels from one place to another."""
+    whole = body.panel(first, last)
     if isinstance(whole, Panel):
         return [whole]
     if max_panels == 1:
         raise NotCuttable(whole)
 
     # Places where the shape may change direction.
-    marks = [0.0]
+    marks = [first]
     for y in sorted(set(np.round(corners[:, 1], 3).tolist())):
-        if marks[-1] + MIN_PANEL_MM <= y <= body.width - MIN_PANEL_MM:
+        if marks[-1] + MIN_PANEL_MM <= y <= last - MIN_PANEL_MM:
             marks.append(y)
-    marks.append(body.width)
+    marks.append(last)
     if len(marks) > 40:
-        marks = [0.0, body.width]
+        marks = [first, last]
 
     panels: list[Panel] = []
 

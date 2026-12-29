@@ -59,6 +59,11 @@ class Length(Param):
     unit: Literal["mm"]
 
 
+class Distance(Param):
+    value: NonNegative
+    unit: Literal["mm"]
+
+
 class Speed(Param):
     value: Positive
     unit: Literal["mm/s"]
@@ -167,12 +172,24 @@ class HeaterConfig(_Model):
         return self
 
 
+class TableConfig(_Model):
+    """Holes for pins that a block is pushed against, in a square pattern."""
+
+    pin_spacing: Distance
+    """0 means that the table has no holes."""
+    first_pin_x: Coordinate
+    first_pin_y: Coordinate
+    """From the left end of the wire."""
+    pin_diameter: Length
+
+
 class MachineConfig(_Model):
     name: str
     horizontal: AxisTypeConfig
     vertical: AxisTypeConfig
     wire: WireConfig
     heater: HeaterConfig
+    table: TableConfig
     gcode_letters: dict[Axis, Annotated[str, Field(pattern=r"^[XYZABCUVW]$")]]
 
     @model_validator(mode="after")
