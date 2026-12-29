@@ -45,7 +45,7 @@ export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => voi
         Place the block on the table from x = {block.x} to {block.x + block.length} mm, centred between the towers.
         It must be {block.width} mm wide and {block.height} mm high. The towers will move, and the wire gets hot.
       </p>
-      <p className="mut n">{spec.speed} mm/s at {spec.power} W{job && `, about ${duration(job.cutting_time)}`}</p>
+      <p className="mut n">{spec.cutting.speed} mm/s at {spec.cutting.power} W{job && `, about ${duration(job.cutting_time)}`}{job && job.panels.length > 1 && `. This is panel ${spec.panel + 1} of ${job.panels.length}.`}</p>
       {(problem ?? wait) && <p className="er" role="alert">{problem ?? wait}</p>}
       <label className="row" style={{ minHeight: 40, cursor: 'pointer' }}>
         <input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />

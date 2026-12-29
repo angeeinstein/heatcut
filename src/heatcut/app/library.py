@@ -67,6 +67,8 @@ class Project(_Model):
     material: Id | None = None
     source: Annotated[str, Field(max_length=200)] = ""
     """Name of the file it was made from, as the user knows it."""
+    sketch: Annotated[tuple[tuple[float, float], ...], Field(max_length=200)] = ()
+    """Outline of the left end, for the small picture in lists."""
     changed: float = 0
     """Seconds since the epoch, set when it is saved."""
 

@@ -6,7 +6,7 @@ import type { MachineState, Progress } from './api';
 import { post } from './api';
 import { CutDialog, type Cut } from './CutDialog';
 import { JOB_STATES, MachinePanel, MovePanel, WirePanel, useHeater, useIdle } from './machine';
-import { Icon, Panel, Seg, Thumbnail, clock, describe, timeOfDay } from './parts';
+import { Icon, Panel, Seg, Thumbnail, clock, describe, sketch, timeOfDay } from './parts';
 import { go, run, useStore } from './store';
 
 const STATES: Record<MachineState, string> = {
@@ -71,7 +71,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
   return (
     <>
       <div className="row pad">
-        {job && progress && <Thumbnail shape={job.spec.shape} large />}
+        {job && progress && <Thumbnail points={sketch(job)} large />}
         <span style={{ minWidth: 0 }}>
           {progress ? job?.spec.name : program?.name}<br />
           {job && progress
@@ -103,7 +103,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
 
 function Numbers({ progress }: { progress: Progress | null }) {
   const heater = useHeater();
-  const speed = useStore((s) => s.job?.spec.speed);
+  const speed = useStore((s) => s.job?.spec.cutting.speed);
   const doneAt = progress && timeOfDay(new Date(Date.now() + progress.remaining * 1000));
   const numbers = [
     ['Speed', progress && speed ? `${((speed * progress.speed_percent) / 100).toFixed(1)} mm/s` : '–'],
@@ -149,8 +149,8 @@ function Recent({ onCut }: { onCut: (cut: Cut) => void }) {
     <>
       {recent.map((p) => (
         <div className="li" key={p.id}>
-          <Thumbnail shape={p.spec.shape} />
-          <span style={{ flex: 1, minWidth: 0 }}>{p.spec.name}<br /><span className="mut small">{describe(p.spec.shape)}</span></span>
+          <Thumbnail points={p.sketch} />
+          <span style={{ flex: 1, minWidth: 0 }}>{p.spec.name}<br /><span className="mut small">{describe(p.spec.shape, p.source)}</span></span>
           <button className="btn" aria-label={`Cut ${p.spec.name}`} onClick={() => onCut({ spec: p.spec, project: p.id })}>Cut</button>
         </div>
       ))}

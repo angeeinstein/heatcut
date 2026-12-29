@@ -11,6 +11,7 @@ interface Store {
   info: MachineInfo | null;
   library: Library | null;
   job: Job | null; // the last started cut
+  opening: boolean; // a STEP file is being read
   finished: boolean; // a cut has ended and its result was not dismissed yet
   heat: { time: number; power: number }[]; // the last minute
   toast: { id: number; text: string } | null;
@@ -32,6 +33,7 @@ export const useStore = create<Store>(() => ({
   info: null,
   library: null,
   job: null,
+  opening: false,
   finished: false,
   heat: [],
   toast: null,

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Job, MachineInfo, Position } from './api';
+import type { Job, MachineInfo, Point, Position, Ring } from './api';
 import { AXES } from './api';
 import { useStore } from './store';
 
@@ -41,21 +41,39 @@ interface Path {
   lines: { points: (readonly [number, number, number])[]; cut: THREE.Line }[];
 }
 
-/** The body between two outlines with matching points, with closed ends. */
-function part(near: THREE.Vector3[], far: THREE.Vector3[]): THREE.Mesh {
-  const vertices: THREE.Vector3[] = [];
-  near.forEach((a, i) => {
-    const next = (i + 1) % near.length;
-    const [b, c, d] = [near[next]!, far[i]!, far[next]!];
-    vertices.push(a, c, b, b, c, d);
-  });
-  for (const end of [near, far]) {
-    const outline = end.map((p) => new THREE.Vector2(p.x, p.z));
-    for (const triangle of THREE.ShapeUtils.triangulateShape(outline, [])) vertices.push(...triangle.map((i) => end[i]!));
+/** The body between the outlines of its two ends, with closed ends and holes. */
+function body(rings: Ring[], near: number, far: number): THREE.Mesh {
+  const vertices: number[] = [];
+  const add = (y: number, ...points: Point[]) => { for (const [x, z] of points) vertices.push(x, y, z); };
+  for (const { left, right } of rings) {
+    left.forEach((a, i) => {
+      const next = (i + 1) % left.length;
+      const [b, c, d] = [left[next]!, right[i]!, right[next]!];
+      add(near, a); add(far, c); add(near, b); add(near, b); add(far, c); add(far, d);
+    });
   }
-  const body = new THREE.BufferGeometry().setFromPoints(vertices);
-  body.computeVertexNormals();
-  return new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color: css('--fm'), side: THREE.DoubleSide, roughness: 0.75 }));
+  for (const [side, y] of [['left', near], ['right', far]] as const) {
+    const flat = (ring: Ring) => ring[side].map(([x, z]) => new THREE.Vector2(x, z));
+    for (const outer of rings.filter((ring) => !ring.hole)) {
+      const outline = flat(outer);
+      const holes = rings.filter((ring) => ring.hole && inside(ring[side][0]!, outer[side])).map(flat);
+      const triangles = THREE.ShapeUtils.triangulateShape(outline, holes);
+      const all = [...outline, ...holes.flat()];
+      for (const triangle of triangles) add(y, ...triangle.map((i): Point => [all[i]!.x, all[i]!.y]));
+    }
+  }
+  const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: css('--fm'), side: THREE.DoubleSide, roughness: 0.75 }));
+}
+
+function inside([x, z]: Point, outline: Point[]): boolean {
+  let result = false;
+  outline.forEach(([ax, az], i) => {
+    const [bx, bz] = outline[(i + 1) % outline.length]!;
+    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) result = !result;
+  });
+  return result;
 }
 
 class Scene {
@@ -184,9 +202,11 @@ class Scene {
         p.left_x + ((p.right_x - p.left_x) * y) / span, y, p.left_z + ((p.right_z - p.left_z) * y) / span,
       ));
       const faces = [on(near), on(far)] as const;
-      group.add(foam, edges, part(faces[0].slice(1, -1), faces[1].slice(1, -1)));
+      const start = near + job.part_left_y;
+      group.add(foam, edges);
+      if (job.target.length) group.add(body(job.target, start, start + job.part_width));
 
-      if (!solid) {
+      if (!solid && job.times.length > 1) {
         const lines = faces.map((points, side) => {
           const y = side === 0 ? near - 1 : far + 1; // just outside, so that the part does not cover it
           const line = new THREE.Line(

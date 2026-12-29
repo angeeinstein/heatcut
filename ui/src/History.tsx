@@ -54,7 +54,7 @@ export function History() {
                   <td>{cut.spec.name}{cut.target === 'simulator' && target === 'machine' && <span className="mut"> (simulator)</span>}</td>
                   <td className="mut n">{day(cut.started)}</td>
                   <td>{cut.material || '–'}</td>
-                  <td className="n">{cut.spec.speed} mm/s, {cut.spec.power} W</td>
+                  <td className="n">{cut.spec.cutting.speed} mm/s, {cut.spec.cutting.power} W</td>
                   <td className="n">{clock(cut.cutting_time)}</td>
                   <td className={cut.result === 'finished' ? 'ok' : 'er'}>{RESULTS[cut.result]}{cut.result !== 'finished' && ` at ${Math.floor(cut.fraction * 100)} %`}</td>
                   <td><button className="btn txt" style={{ padding: 0, whiteSpace: 'normal', height: 'auto', textAlign: 'left' }} onClick={() => setNoting(cut)}>{cut.note || 'Add a note'}</button></td>

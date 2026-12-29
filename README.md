@@ -79,7 +79,7 @@ simulator's own view (Settings > Connection > Open in a new tab) can speed up ti
 |---|---|---|
 | `HEATCUT_HOST` | `127.0.0.1` | `0.0.0.0` makes it reachable from other devices. There is no login, so only do this in a network you trust |
 | `HEATCUT_PORT` | `8000` | |
-| `HEATCUT_DATA_DIR` | `data/` in the repository | Settings, projects, materials, quick actions, history of cuts and changed machine values |
+| `HEATCUT_DATA_DIR` | `data/` in the repository | Settings, projects, their STEP files, materials, quick actions, history of cuts and changed machine values |
 | `HEATCUT_UI_DIR` | `ui/dist` in the repository | Built browser interface |
 | `HEATCUT_MACHINE_CONFIG` | built-in `machine.toml` | Default machine values; changes made in the settings are kept in the data directory |
 | `HEATCUT_UPDATE_STATUS` | not set | Set by the installer; shows the update button |
@@ -100,7 +100,8 @@ uv run ruff check
 - `src/heatcut/backend/base.py`: interface every controller board (and the simulator) implements
 - [Control connection](docs/PROTOCOL.md): what HeatCut and the controller say to each other
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
-- `src/heatcut/jobs.py`: from a shape to the path of the wire
+- `src/heatcut/slicer/`: from STEP files, wings and simple shapes to the path of the wire
+- `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
 - `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
 - `install.sh`, `heatcut`, `ansible/`: installer and updates; check changes with `shellcheck install.sh heatcut`

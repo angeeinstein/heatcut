@@ -1,7 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { mdiChevronDown, mdiClose } from '@mdi/js';
-import type { Shape } from './api';
+import type { Airfoil, Job, Point, Shape } from './api';
 
 export const Icon = ({ path, className = '' }: { path: string; className?: string }) => (
   <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
@@ -55,7 +55,7 @@ export const toNumber = (text: string) => (text.trim() === '' ? NaN : Number(tex
 export function NumberField(props: {
   label: string; unit?: string; value: number; onChange: (value: number) => void; disabled?: boolean; onEnter?: () => void;
 }) {
-  const [text, setText] = useState(String(props.value));
+  const [text, setText] = useState(Number.isNaN(props.value) ? '' : String(props.value));
   // Follow changes from outside, but do not touch what is being typed.
   if (!Number.isNaN(props.value) && toNumber(text) !== props.value) setText(String(props.value));
   return (
@@ -130,36 +130,30 @@ export const day = (time: number) => {
   return days === 0 ? `Today, ${at}` : days === 1 ? `Yesterday, ${at}` : date.toLocaleDateString();
 };
 
-export const describe = (shape: Shape) =>
-  shape.kind === 'wing' ? `Wing, NACA ${shape.airfoil}, ${shape.left_chord} to ${shape.right_chord} mm`
+const airfoilName = (airfoil: Airfoil) => (airfoil.kind === 'naca' ? `NACA ${airfoil.code}` : airfoil.name || 'own airfoil');
+
+export const describe = (shape: Shape, source = '') =>
+  shape.kind === 'step' ? source || 'STEP file'
+  : shape.kind === 'wing_panel' ? `Wing, ${airfoilName(shape.left_airfoil)}, ${shape.left_chord} to ${shape.right_chord} mm`
   : shape.kind === 'rectangle' ? `Rectangle, ${shape.length} × ${shape.height} mm`
   : `Circle, ${shape.diameter} mm`;
 
-/** Small picture of the left face. Only a sketch: the real path always comes from the server. */
-export function Thumbnail({ shape, large }: { shape: Shape; large?: boolean }) {
+/** Few enough points of the left end to draw it as a small picture. */
+export function sketch(job: Job): Point[] {
+  const points = job.target.find((ring) => !ring.hole)?.left ?? [];
+  const step = Math.ceil(points.length / 80);
+  return points.filter((_, i) => i % step === 0);
+}
+
+export function Thumbnail({ points, large }: { points: Point[]; large?: boolean }) {
   const style = large ? { width: 84, height: 54 } : undefined;
+  const [xs, zs] = [points.map((p) => p[0]), points.map((p) => -p[1])];
+  const [x, z] = [Math.min(...xs), Math.min(...zs)];
+  const [w, h] = [Math.max(...xs) - x, Math.max(...zs) - z];
+  const edge = 0.1 * Math.max(w, h * 1.6);
   return (
-    <svg className="th" style={style} viewBox="-16 -40 132 80" aria-hidden="true">
-      {shape.kind === 'wing' ? <path className="fm" d={airfoil(shape.airfoil)} />
-        : shape.kind === 'circle' ? <circle className="fm" cx="50" r="32" />
-        : <Box {...shape} />}
+    <svg className="th" style={style} viewBox={points.length ? `${x - edge} ${z - edge} ${w + 2 * edge} ${h + 2 * edge}` : undefined} aria-hidden="true">
+      {points.length > 0 && <path className="fm" d={`M${xs.map((px, i) => `${px} ${zs[i]}`).join('L')}Z`} />}
     </svg>
   );
-}
-
-function Box({ length, height }: { length: number; height: number }) {
-  const scale = Math.min(100 / (length || 1), 64 / (height || 1));
-  const [w, h] = [Math.max(2, length * scale), Math.max(2, height * scale)];
-  return <rect className="fm" x={50 - w / 2} y={-h / 2} width={w} height={h} />;
-}
-
-function airfoil(code: string): string {
-  const [m, p, t] = [Number(code[0]) / 100, Number(code[1]) / 10, Number(code.slice(2)) / 100];
-  const point = (c: number, side: number) => {
-    const half = 5 * t * (0.2969 * Math.sqrt(c) - 0.126 * c - 0.3516 * c ** 2 + 0.2843 * c ** 3 - 0.1036 * c ** 4);
-    const camber = !p ? 0 : c < p ? (m / p ** 2) * (2 * p * c - c * c) : (m / (1 - p) ** 2) * (1 - 2 * p + 2 * p * c - c * c);
-    return `${(100 - 100 * c).toFixed(1)} ${(-100 * (camber + side * half)).toFixed(1)}`;
-  };
-  const steps = Array.from({ length: 21 }, (_, i) => (i / 20) ** 2);
-  return `M${[...steps].reverse().map((c) => point(c, 1)).join('L')}L${steps.map((c) => point(c, -1)).join('L')}Z`;
 }

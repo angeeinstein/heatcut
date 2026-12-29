@@ -140,3 +140,20 @@ values; WIRE_PHYSICS.md explains it, and nothing in it is calibrated yet.
 `PUT /api/foam` on the simulator's page port plays the person who places the block. HeatCut must
 not read anything back, because a real machine cannot report it. New foam also replaces a wire
 that broke from being pulled too long.
+
+## 2026-12-29: One slicer for everything that is cut
+
+Projects hold the request to the slicer, also for wings and simple shapes, so every cut gets the
+same checks and the same compensation of the melted gap. `plan_job` in `jobs.py` stays for tests
+and examples. Projects saved before are converted when they are read, with a gap of 0, so they
+cut as before until the user enters one.
+
+## 2026-12-29: The melted gap belongs to the material
+
+It is an estimate from textbook values until the user measures it: HeatCut makes a test project
+with a rectangle, and the difference between its wanted and measured length corrects the gap.
+
+## 2026-12-29: STEP files stay as long as something needs them
+
+An uploaded file is deleted with its last project, unless the history has a cut made from it,
+because "Cut again" must keep working.

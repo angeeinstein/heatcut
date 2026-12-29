@@ -45,21 +45,66 @@ export interface Progress {
   power_percent: number;
 }
 
+export type Point = [number, number];
+export type Airfoil = { kind: 'naca'; code: string } | { kind: 'points'; name: string; points: Point[] };
+
+export interface StepShape {
+  kind: 'step';
+  file: string;
+  body: number;
+  wire_axis: number[] | null; // null: the best direction
+  roll: number;
+  swap_ends: boolean;
+  silhouette: boolean;
+}
+export interface WingShape {
+  kind: 'wing_panel';
+  left_airfoil: Airfoil;
+  right_airfoil: Airfoil | null; // null: like the left one
+  left_chord: number;
+  right_chord: number;
+  span: number;
+  sweep: number;
+  twist: number;
+}
 export type Shape =
-  | { kind: 'wing'; airfoil: string; left_chord: number; right_chord: number; sweep: number }
+  | StepShape
+  | WingShape
   | { kind: 'rectangle'; length: number; height: number }
   | { kind: 'circle'; diameter: number };
 
 export interface Block { x: number; length: number; height: number; width: number }
-export interface JobSpec { name: string; shape: Shape; block: Block; speed: number; power: number }
+export interface Cutting { speed: number; power: number; kerf: number }
+export interface JobSpec {
+  name: string;
+  shape: Shape;
+  panel: number;
+  block: Block;
+  placement: { x: number; z: number };
+  cutting: Cutting;
+}
 
+export interface Ring { left: Point[]; right: Point[]; hole: boolean }
+
+/** A sliced cut. If one of the checks is an error, it cannot be started. */
 export interface Job {
   spec: JobSpec;
-  left_face: [number, number][];
-  right_face: [number, number][];
+  checks: { id: string; level: 'ok' | 'warning' | 'error'; text: string }[];
+  panels: { width: number; starts_at: number; deviation: number }[];
+  smallest_block: Block;
+  part_left_y: number; // from the left foam face to the part
+  part_width: number;
+  target: Ring[]; // outlines of the finished part at its ends
   holders: Position[];
   times: number[]; // when the wire reaches each point, in seconds of cutting
   cutting_time: number;
+  expected_deviation: number | null;
+}
+
+export interface Direction { wire_axis: number[]; cuttable: boolean; panels: unknown[]; size: [number, number, number]; reason: string }
+export interface StepFile {
+  file: string;
+  bodies: { name: string; size: [number, number, number]; directions: Direction[] }[];
 }
 
 export interface Param { value: number; unit: string; confidence: string; note: string }
@@ -71,8 +116,8 @@ export interface Connection {
   port: number;
 }
 
-export interface Material { id: string; name: string; speed: number; power: number; note: string }
-export interface Project { id: string; spec: JobSpec; material: string | null; changed: number }
+export interface Material { id: string; name: string; speed: number; power: number; kerf: number; note: string }
+export interface Project { id: string; spec: JobSpec; material: string | null; source: string; sketch: Point[]; changed: number }
 export interface QuickAction { id: string; name: string; lines: string[] }
 export interface CutRecord {
   id: string;
@@ -98,11 +143,12 @@ export type Jog = { distance: Partial<Position>; speed: number };
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
+  const raw = body === undefined || body instanceof Blob;
   try {
     response = await fetch(`/api${path}`, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: raw ? undefined : { 'Content-Type': 'application/json' },
+      body: raw ? body : JSON.stringify(body),
     });
   } catch {
     throw new Error('HeatCut itself does not answer.');

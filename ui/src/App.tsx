@@ -12,6 +12,7 @@ import { Icon } from './parts';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
 import { Settings } from './Settings';
+import { OpenButton, openStep } from './step';
 import { go, run, useStore } from './store';
 
 const PAGES: Record<string, [string, string, (argument: string) => ReactNode]> = {
@@ -32,7 +33,14 @@ export function App() {
   const power = live?.machine?.heater.commanded_power ?? 0;
 
   return (
-    <div className="hc" data-state={live?.machine?.state}>
+    <div
+      className="hc" data-state={live?.machine?.state} onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) void openStep(file);
+      }}
+    >
       <header className="top">
         <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
           <path d="M4 3v20M22 3v20" stroke="currentColor" strokeWidth="3.4" />
@@ -41,6 +49,7 @@ export function App() {
         <span style={{ fontSize: 18 }}>HeatCut</span>
         {live && <span className="hs mut">{live.target === 'simulator' ? 'Simulator' : 'Real machine'}</span>}
         <span className="sp" />
+        <span className="hs"><OpenButton className="btn txt" /></span>
         {power > 0 && <span className="row heat n" role="status"><Icon path={mdiFlash} />{power.toFixed(0)} W</span>}
         <button className="btn stopb" onClick={() => run(() => post('/emergency-stop'))}>
           <Icon path={mdiAlertOctagonOutline} />STOP
