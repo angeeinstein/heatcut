@@ -54,7 +54,7 @@ function Update({ update }: { update: UpdateStatus }) {
           </button>
           {(found || failed) && (
             <button className="btn pri" disabled={!online || checking} onClick={() => setConfirming(true)}>
-              <Icon path={mdiDownload} />{failed ? 'Try again' : 'Install update'}
+              <Icon path={mdiDownload} />{found ? 'Install update' : 'Try again'}
             </button>
           )}
         </div>
