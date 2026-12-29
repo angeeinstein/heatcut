@@ -74,10 +74,11 @@ function body(rings: Ring[], near: number, far: number): THREE.Mesh {
 
 type Piece = Foam['pieces'][number];
 
-/** The free piece in the place of the wanted part, if it has been cut out already. */
-function partOf(foam: Foam, job: Job | null): Piece | null {
-  const outline = job?.target.find((ring) => !ring.hole)?.left;
-  if (!outline) return null;
+/** The free pieces in the places of the wanted parts, as far as they have been cut out already. */
+const partsIn = (foam: Foam, job: Job | null): Set<Piece> =>
+  new Set((job?.target ?? []).flatMap((ring) => (ring.hole ? [] : pieceLike(foam, ring.left) ?? [])));
+
+function pieceLike(foam: Foam, outline: Point[]): Piece | null {
   const box = (points: Point[]) => {
     const [xs, zs] = [points.map((p) => p[0]), points.map((p) => p[1])];
     return [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
@@ -110,8 +111,8 @@ class Scene {
   private readonly wire: Line2;
   private jobGroup: THREE.Group | null = null;
   private foamGroup: THREE.Group | null = null;
-  private part: THREE.Object3D | null = null;
-  private lift = 0; // mm the part should be above its place
+  private parts: THREE.Object3D[] = [];
+  private lift = 0; // mm the parts should be above their places
   private path: Path | null = null;
   private shown: Position | null = null;
   private target: Position | null = null;
@@ -195,17 +196,18 @@ class Scene {
     this.dirty = true;
   }
 
-  /** Shows the foam that is really on the table. The part can be held above the rest of the block. */
+  /** Shows the foam that is really on the table. The parts can be held above the rest of the block. */
   setFoam(foam: Foam | null, job: Job | null, lifted: boolean): void {
-    const height = this.part?.position.z ?? 0;
+    const height = this.parts[0]?.position.z ?? 0;
     if (this.foamGroup) {
       this.machine.remove(this.foamGroup);
       dispose(this.foamGroup);
-      this.foamGroup = this.part = null;
+      this.foamGroup = null;
+      this.parts = [];
     }
     this.foamBlock = foam?.block ?? null;
     if (foam?.block) {
-      const wanted = partOf(foam, job);
+      const wanted = partsIn(foam, job);
       this.foamGroup = new THREE.Group();
       for (const piece of foam.pieces) {
         const group = new THREE.Group();
@@ -214,7 +216,7 @@ class Scene {
         for (const { y0, y1, a, b } of piece.solids) {
           const mesh = body(a.map((left, i) => ({ left, right: b[i]!, hole: i > 0 })), y0, y1);
           const material = mesh.material as THREE.MeshStandardMaterial;
-          if (piece !== wanted) material.color = css('--waste');
+          if (!wanted.has(piece)) material.color = css('--waste');
           Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
           group.add(mesh);
           for (const [rings, y, outside] of [[a, y0, y0 === first], [b, y1, y1 === last]] as const) {
@@ -227,10 +229,10 @@ class Scene {
             }
           }
         }
-        if (piece === wanted) this.part = group;
+        if (wanted.has(piece)) this.parts.push(group);
         this.foamGroup.add(group);
       }
-      if (this.part) this.part.position.z = height;
+      for (const part of this.parts) part.position.z = height;
       this.machine.add(this.foamGroup);
     }
     this.lift = lifted && foam?.block ? foam.block.height + 40 : 0;
@@ -270,9 +272,8 @@ class Scene {
         p.left_x + ((p.right_x - p.left_x) * y) / span, y, p.left_z + ((p.right_z - p.left_z) * y) / span,
       ));
       const faces = [on(near), on(far)] as const;
-      const start = near + job.part_left_y;
       if (!foam) group.add(box3d, edges);
-      if (!foam && job.target.length) group.add(body(job.target, start, start + job.part_width));
+      if (!foam) for (const part of job.parts) group.add(body(part.rings, near + part.left_y, near + part.left_y + part.width));
 
       if (!solid && job.times.length > 1) {
         const lines = faces.map((points, side) => {
@@ -378,10 +379,10 @@ class Scene {
       }
       if (this.dirty) this.place(shown);
     }
-    if (this.part) {
-      const rest = this.lift - this.part.position.z;
+    for (const part of this.parts) {
+      const rest = this.lift - part.position.z;
       if (rest !== 0) {
-        this.part.position.z = Math.abs(rest) < 0.5 ? this.lift : this.part.position.z + rest * 0.12;
+        part.position.z = Math.abs(rest) < 0.5 ? this.lift : part.position.z + rest * 0.12;
         this.dirty = true;
       }
     }
@@ -421,7 +422,7 @@ export function MachineView(props: {
   focus?: boolean; // look at the block instead of the whole machine
   instant?: boolean; // do not smooth the motion
   foam?: Foam | null; // what is really on the table, shown instead of the plan
-  lifted?: boolean; // hold the finished part above the block
+  lifted?: boolean; // hold the finished parts above the block
 }) {
   const { position, hot, job, done, solid = false, focus = false, instant = false, foam = null, lifted = false } = props;
   const host = useRef<HTMLDivElement>(null);

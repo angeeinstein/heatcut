@@ -86,9 +86,21 @@ export interface WingShape {
   twist: number;
   rise?: number;
 }
+export type Font = 'roboto' | 'fredoka' | 'anton' | 'lora' | 'pacifico';
+export interface TextShape {
+  kind: 'text';
+  text: string;
+  font: Font;
+  height: number; // of a capital letter
+  spacing: number; // added between two letters, in mm
+}
+/** A 2D drawing. Rings inside others are holes. */
+export interface OutlineShape { kind: 'outline'; rings: Point[][]; scale: number; source: string }
 export type Shape =
   | StepShape
   | WingShape
+  | TextShape
+  | OutlineShape
   | { kind: 'rectangle'; length: number; height: number }
   | { kind: 'circle'; diameter: number };
 
@@ -99,6 +111,9 @@ export interface Cutting {
   kerf: number;
   power_follows_speed?: number; // 0 to 1: less power where the wire is slower
 }
+/** From the middle of the block to the middle of the part, in mm. Mirrored first, then turned around, then around the wire. */
+export interface Placement { x: number; z: number; turn?: number; flip?: boolean; mirror?: boolean }
+export interface BlockPart { name: string; shape: Shape; panel: number; placement: Placement }
 /** Where the cut to a hole starts, from the middle of the part's left end. `hole` counts in `Job.target`. */
 export interface HoleEntry { hole: number; start: Point }
 export interface JobSpec {
@@ -106,13 +121,18 @@ export interface JobSpec {
   shape: Shape;
   panel: number;
   block: Block;
-  placement: { x: number; z: number };
+  placement: Placement;
+  others?: BlockPart[]; // more parts in the same block
   cutting: Cutting;
   entry?: Point | null; // where the wire first meets the part, from the middle of its left end
   hole_entries?: HoleEntry[]; // the others are chosen automatically
   corner_bow?: number; // how far the wire runs past a sharp corner before it turns, in mm
   gcode?: string | null; // the program as the user changed it
 }
+
+/** All parts of a block. `source` is the file name of the first one. */
+export const partsOf = (spec: JobSpec, source = ''): BlockPart[] =>
+  [{ name: source, shape: spec.shape, panel: spec.panel, placement: spec.placement }, ...(spec.others ?? [])];
 
 /** Bow at sharp corners for new projects, in mm. Old ones stay as they are. */
 export const CORNER_BOW = 5;
@@ -126,15 +146,18 @@ export interface Foam {
   deviations: Record<string, { too_large: number; too_small: number; mean: number }> | null;
 }
 
+interface Panel { width: number; starts_at: number; deviation: number }
+
 /** A sliced cut. If one of the checks is an error, it cannot be started. */
 export interface Job {
   spec: JobSpec;
   checks: { id: string; level: 'ok' | 'warning' | 'error'; text: string }[];
-  panels: { width: number; starts_at: number; deviation: number }[];
+  panels: Panel[];
   smallest_block: Block;
   part_left_y: number; // from the left foam face to the part
   part_width: number;
-  target: Ring[]; // outlines of the finished part at its ends
+  target: Ring[]; // outlines of the finished part at its ends, or of several parts on the foam faces
+  parts: { left_y: number; width: number; rings: Ring[]; panels: Panel[] }[]; // each at its own ends
   entry: [Point, Point]; // where the wire meets the part, at its left and right end
   slits: { hole: number; left: [Point, Point]; right: [Point, Point] }[]; // cuts through the part to its holes
   path_left: Point[]; // where the wire passes the foam faces
@@ -150,6 +173,8 @@ export interface StepFile {
   file: string;
   bodies: { name: string; size: [number, number, number]; directions: Direction[] }[];
 }
+
+export interface Drawing { shape: OutlineShape; size: Point; ignored: string }
 
 export interface Param { value: number; unit: string; confidence: string; note: string }
 export interface MachineInfo { name: string; max_wire_power: number; letters: Record<Axis, string>; params: Record<string, Param> }

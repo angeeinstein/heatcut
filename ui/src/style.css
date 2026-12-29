@@ -141,7 +141,7 @@ input[type=checkbox]{width:22px;height:22px}}
 .view3d.tall.end{--around:232px}
 .view3d.tall.code-view{--around:250px}
 .main:has(>.banner) .view3d.tall{height:calc(100dvh - var(--around) - 64px)}
-.views{width:330px;padding-right:8px}
+.views{width:400px;padding-right:8px}
 .two{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .cutbar{min-height:62px}
 .unknown b{color:var(--m)!important}

@@ -6,10 +6,13 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "cadquery-ocp-novtk>=8.0,<9",
+    "ezdxf>=1.4,<2",
     "fastapi>=0.115",
+    "fonttools>=4.60,<5",
     "numpy>=2.0",
     "pydantic>=2.7",
     "shapely>=2.0",
+    "svgelements>=1.9.6,<2",
     "uvicorn[standard]>=0.30",
 ]
 
@@ -43,7 +46,7 @@ files = ["src", "tests"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = "OCP.*"
+module = ["OCP.*", "fontTools.*", "svgelements"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

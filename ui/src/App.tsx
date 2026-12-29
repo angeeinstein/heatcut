@@ -13,7 +13,7 @@ import { Icon } from './parts';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
 import { Settings } from './Settings';
-import { OpenButton, openStep } from './step';
+import { OpenButton, openFile } from './step';
 import { go, run, useStore } from './store';
 
 const PAGES: Record<string, [string, string, (argument: string) => ReactNode]> = {
@@ -39,7 +39,7 @@ export function App() {
       onDrop={(e) => {
         e.preventDefault();
         const file = e.dataTransfer.files[0];
-        if (file) void openStep(file);
+        if (file) void openFile(file);
       }}
     >
       <header className="top">
