@@ -1,18 +1,21 @@
 // Opening STEP files and drawings.
 import { useRef } from 'react';
 import { mdiFileUploadOutline } from '@mdi/js';
-import type { Block, Job, JobSpec, Shape, StepFile, StepShape } from './api';
+import type { Block, FoamSize, Job, JobSpec, Shape, StepFile, StepShape } from './api';
 import { CORNER_BOW, LESS_IF_THIN, newId, post, put } from './api';
 import { Icon, sketch } from './parts';
 import { readDrawing } from './BlockParts';
 import { cuttingOf } from './paces';
 import { go, showError, useStore } from './store';
 
-const up = (value: number, step: number) => Math.ceil(value / step - 1e-9) * step;
+const up = (value: number, step: number) => Number((Math.ceil(value / step - 1e-9) * step).toFixed(3));
 
 /** A block with a little more foam than needed, in sizes that are easy to cut. */
-export const roomy = (smallest: Block, x: number): Block => ({
-  x, length: up(smallest.length, 10), height: up(smallest.height, 10), width: Math.round(smallest.width * 10) / 10,
+export const roomy = (smallest: Block, x: number, foam?: FoamSize | null): Block => ({
+  // The smallest block already lies against pins, if the table has any.
+  x: useStore.getState().info?.params['table.pin_spacing']?.value ? smallest.x : x,
+  length: up(smallest.length, 10), width: up(smallest.width - 1e-3, 0.1),
+  height: foam && foam.height >= smallest.height ? foam.height : up(smallest.height, 10),
 });
 
 /** Plenty of foam, to find out how much a flat shape needs. The width is a usual thickness for letters. */

@@ -175,7 +175,7 @@ def _update_message(updater: Updater) -> dict[str, Any]:
 def _slice_message(request: CutRequest, result: SliceResult) -> dict[str, Any]:
     return {
         **result.model_dump(),
-        "spec": request.model_copy(update={"block": result.block}).model_dump(),
+        "spec": request.model_copy(update={"block": result.upright_block}).model_dump(),
         "holders": [_position(AxisPosition(*holder)) for holder in result.holders],
     }
 

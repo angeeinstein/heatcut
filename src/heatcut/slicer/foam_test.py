@@ -27,6 +27,7 @@ from heatcut.slicer.models import (
     SliceRequest,
     SliceResult,
 )
+from heatcut.slicer.pins import pins_for
 
 THICKNESS_MM = 10.0
 THIN_MM = 5.0
@@ -138,6 +139,8 @@ def plan_foam_test(request: SliceRequest, test: FoamTest, config: MachineConfig)
         panels=panels,
         panel=0,
         block=block,
+        upright_block=block,
+        pins=pins_for(config, block),
         smallest_block=block.model_copy(
             update={
                 "length": min(block.length, 2 * DEPTH_MM + _BETWEEN_MM),

@@ -23,6 +23,8 @@ from heatcut.slicer.models import (
     Check,
     CutPart,
     Cutting,
+    End,
+    PanelInfo,
     Point,
     Ring,
     SliceRequest,
@@ -30,9 +32,11 @@ from heatcut.slicer.models import (
     Slit,
 )
 from heatcut.slicer.outlines import distances
-from heatcut.slicer.parts import Together, panel_infos, region
+from heatcut.slicer.parts import Together, region, turned_panel
+from heatcut.slicer.pins import pins_for, snapped
 from heatcut.slicer.route import NoRoute, Outside, Route, plan_route
 from heatcut.slicer.ruled import Panel
+from heatcut.slicer.slants import Slant
 from heatcut.slicer.thin import TOO_THIN_LENGTH_MM, TOO_THIN_MM, GentleHeat, Thickness, too_thin
 
 PATH_TOLERANCE_MM = 0.01
@@ -312,6 +316,83 @@ def _points(path: Array) -> tuple[Point, ...]:
     return tuple((round(float(x), 5), round(float(z), 5)) for x, z in path)
 
 
+def _on_foam(rings: Sequence[RingPair], y: tuple[float, float], width: float) -> list[RingPair]:
+    """Continue outlines from the ends of the part, at y, to the faces of the block."""
+    part = y[1] - y[0]
+    return [RingPair(r.at(-y[0] / part), r.at((width - y[0]) / part), r.hole) for r in rings]
+
+
+def _lift(panel: Panel, cutting: Cutting, config: MachineConfig) -> float:
+    """How much the part must be raised to keep the wire off the table.
+
+    Beyond a tapered part the wire goes lower than the part itself.
+    """
+    beyond = (config.wire.span.value - panel.width) / 2 / panel.width
+    lowest = min(float(np.min(r.at(t)[:, 1])) for r in panel.rings for t in (-beyond, 1 + beyond))
+    return config.vertical.min_position.value + cutting.kerf + 1 - lowest
+
+
+def smallest_block(request: SliceRequest, panel: Panel, config: MachineConfig) -> Block:
+    """With foam left around the path of the wire, in a good place on the table."""
+    cutting = request.cutting
+    width = request.block.width if request.block else panel.width
+    y = ((width - panel.width) / 2, (width + panel.width) / 2)
+    margin = MIN_WALL_MM + cutting.kerf / 2
+    foam = _on_foam(panel.rings, y, width)
+    low, high = _bounds([side for r in foam for side in (r.left, r.right)])
+    around = np.full(2, margin)
+    if request.corner_bow:
+        anywhere = Bows(request.corner_bow, lambda left, right: True)
+        reach = [compensate(ring, panel.width, cutting, anywhere)[0] for ring in panel.rings]
+        path = _on_foam([ring for ring in reach if ring], y, width)
+        path_low, path_high = _bounds([side for r in path for side in (r.left, r.right)])
+        room = cutting.kerf / 2 + _BOW_WALL_MM + 0.1
+        around = np.maximum(around, np.maximum(low - path_low, path_high - high) + room)
+    lift = _lift(panel, cutting, config)
+    length = math.ceil(high[0] - low[0] + 2 * around[0])
+    # In the middle of the travel, where both towers have the most room to be apart.
+    travel = config.horizontal
+    lowest = math.ceil(CLEARANCE_MM + travel.min_position.value)
+    middle = (travel.min_position.value + travel.max_position.value) / 2
+    return Block(
+        x=snapped(config, max(lowest, round(middle - length / 2)), lowest),
+        length=length,
+        height=math.ceil(high[1] + max(around[1] - low[1], lift) + around[1]),
+        width=width,
+    )
+
+
+def _seen_from_above(panel: Panel) -> tuple[Point, ...]:
+    corners = []
+    for end, slant in ((0, panel.left_slant), (1, panel.right_slant)):
+        points = np.vstack([r.left if end == 0 else r.right for r in panel.rings])
+        middle = (points[:, 1].min() + points[:, 1].max()) / 2
+        for x in (points[:, 0].min(), points[:, 0].max()):
+            y = panel.start + end * panel.width
+            if slant:
+                y = float(slant.y(np.array([x, middle])))
+            corners.append((round(float(x), 2), round(y, 2)))
+    return corners[0], corners[1], corners[3], corners[2]
+
+
+def describe(
+    request: SliceRequest, panels: Sequence[Panel], config: MachineConfig
+) -> tuple[PanelInfo, ...]:
+    upright = request.model_copy(update={"block": None})
+    return tuple(
+        PanelInfo(
+            width=p.width,
+            starts_at=p.start,
+            deviation=p.deviation,
+            block=smallest_block(upright, turned_panel(p, request.placement), config),
+            left_slant=round(p.left_slant.angle, 2) if p.left_slant else 0,
+            right_slant=round(p.right_slant.angle, 2) if p.right_slant else 0,
+            seen_from_above=_seen_from_above(p),
+        )
+        for p in panels
+    )
+
+
 def plan(
     request: SliceRequest,
     panels: Sequence[Panel],
@@ -321,6 +402,7 @@ def plan(
     """Place one panel in its block, find the path of the wire and check everything.
 
     `together` holds all parts if there are several. Then `panels` is only for information.
+    Otherwise the panel is turned as the request asks.
     """
     checks: list[Check] = []
 
@@ -332,46 +414,20 @@ def plan(
                 )
             )
 
-    panel = together.panel if together else panels[request.panel]
+    panel = together.panel if together else turned_panel(panels[request.panel], request.placement)
     cutting = request.cutting
     width = request.block.width if request.block and not together else panel.width
     y = ((width - panel.width) / 2, (width + panel.width) / 2)
 
     def on_foam(rings: Sequence[RingPair]) -> list[RingPair]:
-        return [
-            RingPair(r.at(-y[0] / panel.width), r.at((width - y[0]) / panel.width), r.hole)
-            for r in rings
-        ]
+        return _on_foam(rings, y, width)
 
-    # The smallest block, with foam left around the wire's path.
+    smallest = smallest_block(request, panel, config)
+    block = request.block or smallest
     margin = MIN_WALL_MM + cutting.kerf / 2
     foam = on_foam(panel.rings)
     low, high = _bounds([side for r in foam for side in (r.left, r.right)])
-    around = np.full(2, margin)
-    if request.corner_bow:
-        anywhere = Bows(request.corner_bow, lambda left, right: True)
-        reach = [compensate(ring, panel.width, cutting, anywhere)[0] for ring in panel.rings]
-        path = on_foam([ring for ring in reach if ring])
-        path_low, path_high = _bounds([side for r in path for side in (r.left, r.right)])
-        room = cutting.kerf / 2 + _BOW_WALL_MM + 0.1
-        around = np.maximum(around, np.maximum(low - path_low, path_high - high) + room)
-    # Beyond a tapered part the wire goes lower than the part itself, but not into the table.
-    beyond = (config.wire.span.value - panel.width) / 2 / panel.width
-    lowest = min(float(np.min(r.at(t)[:, 1])) for r in panel.rings for t in (-beyond, 1 + beyond))
-    lift = config.vertical.min_position.value + cutting.kerf + 1 - lowest
-    smallest = Block(
-        x=math.ceil(CLEARANCE_MM + config.horizontal.min_position.value),
-        length=math.ceil(high[0] - low[0] + 2 * around[0]),
-        height=math.ceil(high[1] + max(around[1] - low[1], lift) + around[1]),
-        width=width,
-    )
-    block = request.block
-    if block is None:
-        # In the middle of the travel, where both towers have the most room to be apart.
-        middle = (config.horizontal.min_position.value + config.horizontal.max_position.value) / 2
-        block = smallest.model_copy(
-            update={"x": max(smallest.x, round(middle - smallest.length / 2))}
-        )
+    lift = _lift(panel, cutting, config)
     middle_z = max(block.height / 2 - (low[1] + high[1]) / 2, lift)
     if together:
         shift = np.array([block.x + block.length / 2, block.height / 2])
@@ -392,6 +448,13 @@ def plan(
     )
     if together:
         check("parts", bool(together.problem), together.problem)
+        check(
+            "ends",
+            any(p.panel.left_slant or p.panel.right_slant for p in together.parts),
+            "A part here has a slanted end, which stays square. "
+            "It can only be cut while the part has a block of its own.",
+            level="warning",
+        )
     if widest > width + 1e-6:
         checks.append(
             Check(
@@ -427,6 +490,27 @@ def plan(
         f"The block is {width:.0f} mm wide. "
         f"The wire can cut up to {config.wire.cutting_length.value:.0f} mm.",
     )
+    pins = pins_for(config, block)
+    if config.table.pin_spacing.value and not pins:
+        better = snapped(config, block.x, travel_start(config))
+        check(
+            "pins",
+            True,
+            "No row of pins fits this block. "
+            + (f"One does if it starts at x = {better:g} mm." if better != block.x else ""),
+            level="warning",
+        )
+    if foam_size := request.foam:
+        long, short = max(foam_size.length, foam_size.width), min(foam_size.length, foam_size.width)
+        needs = [f"{block.height:g} mm high"] if block.height > foam_size.height else []
+        if max(block.length, width) > long or min(block.length, width) > short:
+            needs.insert(0, f"{block.length:g} x {width:g} mm")
+        check(
+            "foam",
+            bool(needs),
+            f"The block is {' and '.join(needs)}, which is more than the chosen foam has.",
+            level="warning",
+        )
     travel = config.horizontal
     check(
         "travel",
@@ -588,14 +672,20 @@ def plan(
 
     clock = np.concatenate([[0.0], np.cumsum(timed.durations)])
     heat_time = config.heater.reheat_time.value
-    infos = panel_infos(panels)
+    infos = describe(request, panels, config)
     order = {"error": 0, "warning": 1, "ok": 2}
     return SliceResult(
         checks=tuple(sorted(checks, key=lambda c: order[c.level])),
         panels=infos,
         panel=request.panel,
         block=block,
+        upright_block=block,
         smallest_block=smallest,
+        pins=pins,
+        ends=(
+            _end(panel.left_slant, panel, shift, y[0]),
+            _end(panel.right_slant, panel, shift, y[0]),
+        ),
         part_left_y=y[0],
         part_width=panel.width,
         target=tuple(
@@ -642,6 +732,19 @@ def plan(
     )
 
 
+def travel_start(config: MachineConfig) -> float:
+    """The lowest x at which a block may begin."""
+    return config.horizontal.min_position.value + CLEARANCE_MM
+
+
+def _end(slant: Slant | None, panel: Panel, shift: Array, part_left: float) -> End | None:
+    """The slanted end as seen from the left foam face."""
+    if slant is None:
+        return None
+    moved = slant.moved(float(shift[0]), float(shift[1]))
+    return End(offset=moved.offset - panel.start + part_left, by_x=moved.by_x, by_z=moved.by_z)
+
+
 def to_job(request: SliceRequest, result: SliceResult) -> Job:
     """What the machine controller takes. Its `spec` is the request with the block filled in."""
     failed = [check.text for check in result.checks if check.level == "error"]
@@ -655,11 +758,12 @@ def to_job(request: SliceRequest, result: SliceResult) -> Job:
         )
     )
     return Job(
-        spec=request.model_copy(update={"block": result.block}),
+        spec=request.model_copy(update={"block": result.upright_block}),
         left_face=result.path_left,
         right_face=result.path_right,
         start=positions[0],
         cuts=cuts,
         safe_z=result.safe_z,
         heat_time=result.heat_time,
+        turned_block=result.block if request.cut == "ends" else None,
     )

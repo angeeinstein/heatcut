@@ -128,9 +128,13 @@ class Job:
     """What the user made of the program, already checked. None builds it from the cuts."""
     lines: tuple[int, ...] = ()
     """The line of `program` for each cut, counted from 1."""
+    turned_block: Block | None = None
+    """The block as it lies on the table, if it is turned for this cut."""
 
     @property
     def block(self) -> Block:
+        if self.turned_block:
+            return self.turned_block
         assert self.spec.block, "a job always has its block filled in"
         return self.spec.block
 

@@ -115,6 +115,8 @@ export type Shape =
   | { kind: 'circle'; diameter: number };
 
 export interface Block { x: number; length: number; height: number; width: number }
+/** A sheet or block of foam as it is bought. */
+export interface FoamSize { length: number; width: number; height: number }
 export interface Cutting {
   speed: number;
   power: number;
@@ -132,7 +134,9 @@ export interface JobSpec {
   name: string;
   shape: Shape;
   panel: number;
-  block: Block;
+  cut?: 'shape' | 'ends'; // slanted ends are cut first, with the block turned
+  foam?: FoamSize | null; // parts are split so that every block fits into this
+  block: Block; // as it lies for cutting the shape
   placement: Placement;
   others?: BlockPart[]; // more parts in the same block
   cutting: Cutting;
@@ -152,6 +156,18 @@ export const CORNER_BOW = 5;
 /** Share of the power left out in thin places for new projects. Reasoned, not tested on a machine. */
 export const LESS_IF_THIN = 0.2;
 
+export interface PanelInfo {
+  width: number;
+  starts_at: number;
+  deviation: number;
+  block: Block | null; // the smallest one
+  left_slant: number; // degrees, 0 is a square end
+  right_slant: number;
+  seen_from_above: Point[]; // x and the distance from the left end of the whole part
+}
+/** Distance along the wire from the left foam face, for a point x, z. */
+export interface End { offset: number; by_x: number; by_z: number }
+export interface Pin { x: number; y: number; row: number; hole: number }
 export interface Ring { left: Point[]; right: Point[]; hole: boolean }
 
 /** Foam on the simulated table, as the wire has cut it so far. */
@@ -168,8 +184,11 @@ interface Panel { width: number; starts_at: number; deviation: number }
 export interface Job {
   spec: JobSpec;
   checks: { id: string; level: 'ok' | 'warning' | 'error'; text: string }[];
-  panels: Panel[];
+  panels: PanelInfo[];
+  block: Block; // as it lies on the table for this cut
   smallest_block: Block;
+  pins: Pin[]; // to push the block against
+  ends: [End | null, End | null]; // slanted ends, in the position for cutting the shape
   part_left_y: number; // from the left foam face to the part
   part_width: number;
   target: Ring[]; // outlines of the finished part at its ends, or of several parts on the foam faces

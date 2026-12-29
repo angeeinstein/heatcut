@@ -330,7 +330,8 @@ def test_directions_that_can_be_cut(name: str, files: Path) -> None:
     assert len(along.panels) == expected or name == "curved_wing" and len(along.panels) > 1
     assert bool(along.reason) != along.cuttable
     assert all(panel.deviation <= 0.2 for panel in along.panels)
-    if name not in ("box", "letter", "sphere"):
+    # The boxes with slanted ends can lie on their side, where no end needs a cut of its own.
+    if name not in ("box", "letter", "sphere", "slanted_box", "steep_box"):
         assert body.directions[0] == along
     assert max(body.mesh.indices) < len(body.mesh.positions) // 3
 
@@ -547,7 +548,7 @@ def test_order_of_the_sides(asked: str, machine: MachineConfig, files: Path) -> 
     ).centroid.coords[0]
     assert first_side_of(result, (x - 40, z)) == ("underside" if asked == "underside" else "top")
     piece = cut(question, result, machine, kerf=KERF).piece_like("left", wanted(result, 0))
-    assert piece is not None
+    assert piece
     # The slit to the hole is wider than any other difference.
     assert wanted(result, 0).buffer(-0.15).difference(piece).area < 8 * KERF * 1.3
     assert piece.difference(wanted(result, 0).buffer(0.15)).area < 0.1
@@ -604,7 +605,7 @@ def test_less_power_where_the_part_is_thin(machine: MachineConfig, files: Path) 
     for face, t in (("left", 0.0), ("right", 1.0)):
         target = wanted(result, t)
         piece = done.piece_like(face, target)
-        assert piece is not None
+        assert piece
         assert abs(compare(piece, target).mean) < 0.03
 
 

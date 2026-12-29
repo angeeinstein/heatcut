@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,6 +12,8 @@ import numpy as np
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
 from heatcut.slicer.arrange import arrange
+from heatcut.slicer.contours import RingPair
+from heatcut.slicer.ends import plan_ends
 from heatcut.slicer.foam_test import plan_foam_test
 from heatcut.slicer.models import (
     ArrangeRequest,
@@ -20,6 +24,7 @@ from heatcut.slicer.models import (
     FoamTest,
     Mesh,
     PanelInfo,
+    Placement,
     SliceRequest,
     SliceResult,
     SliceShape,
@@ -29,7 +34,7 @@ from heatcut.slicer.models import (
     WingPanel,
 )
 from heatcut.slicer.parts import PlacedPart, is_flat, put_together, turned_panel
-from heatcut.slicer.plan import plan
+from heatcut.slicer.plan import plan, smallest_block
 from heatcut.slicer.ruled import (
     NotCuttable,
     Panel,
@@ -42,6 +47,7 @@ from heatcut.slicer.shapes import parametric
 from heatcut.slicer.step import Solid, read_step
 
 MAX_BODIES = 50
+MAX_BLOCKS = 60
 
 
 @lru_cache(maxsize=4)
@@ -68,8 +74,9 @@ def _step_panels(path: Path, changed: int, part: StepPart) -> list[Panel]:
     if part.silhouette:
         return [silhouette(solid, axes[0], part.roll, part.swap_ends)]
     best: list[Panel] = []
+    best_rank = _WORST
     reason = ""
-    for axis in axes:
+    for order, axis in enumerate(axes):
         try:
             panels = find_panels(
                 solid, axis, part.roll, part.swap_ends, part.panels, part.tolerance
@@ -77,17 +84,76 @@ def _step_panels(path: Path, changed: int, part: StepPart) -> list[Panel]:
         except NotCuttable as error:
             reason = reason or str(error)
             continue
-        if not best or _rank(panels) < _rank(best):
-            best = panels
+        rank = _rank(panels, order)
+        if not best or rank < best_rank:
+            best, best_rank = panels, rank
     if not best:
         raise JobError(f"A straight wire cannot cut this part. {reason}")
     return best
 
 
-def _rank(panels: list[Panel]) -> tuple[int, float, float]:
-    """Fewer panels first, then the side with more shape to it, which is rarely a plain box."""
+Rank = tuple[int, int, int, float, float]
+_WORST: Rank = (1000, 0, 0, 0, 0)
+
+
+def _rank(panels: list[Panel], order: int) -> Rank:
+    """Fewer panels first, then fewer slanted ends, then the side with more shape to it, which is
+    rarely a plain box. With slanted ends, the directions of the file come first."""
     points = sum(len(ring.left) for ring in panels[0].rings)
-    return len(panels), -float(points > 8), -sum(p.width for p in panels)
+    slants = _slants(panels)
+    first = order if slants else 0
+    return len(panels), slants, first, -float(points > 8), -sum(p.width for p in panels)
+
+
+def _slants(panels: list[Panel]) -> int:
+    return sum(p.left_slant is not None for p in panels) + sum(
+        p.right_slant is not None for p in panels
+    )
+
+
+def split(
+    request: SliceRequest, placement: Placement, panels: list[Panel], config: MachineConfig
+) -> list[Panel]:
+    """Shorten panels until a block for each can be cut from the foam and by the wire."""
+    result: list[Panel] = []
+    for panel in panels:
+        most = config.wire.cutting_length.value
+        if foam := request.foam:
+            whole = request.model_copy(update={"block": None})
+            needed = smallest_block(whole, turned_panel(panel, placement), config).length
+            long, short = max(foam.length, foam.width), min(foam.length, foam.width)
+            most = min(most, long if needed <= short or needed > long else short)
+        count = math.ceil(panel.width / most - 1e-6)
+        if len(result) + count > MAX_BLOCKS:
+            raise JobError(f"This part would need more than {MAX_BLOCKS} blocks.")
+        width = panel.width / count
+        for i in range(count):
+            piece = Panel(
+                panel.start + i * width,
+                width,
+                [RingPair(r.at(i / count), r.at((i + 1) / count), r.hole) for r in panel.rings],
+                panel.deviation,
+                panel.left_slant if i == 0 else None,
+                panel.right_slant if i == count - 1 else None,
+            )
+            if count > 1 and _slant_too_long(piece):
+                raise JobError(
+                    "A slanted end is longer than one block. Larger foam, or no limit on the "
+                    "foam, helps."
+                )
+            result.append(piece if count > 1 else replace(panel))
+    return result
+
+
+def _slant_too_long(panel: Panel) -> bool:
+    """Whether an end reaches past the other end of the block."""
+    for slant, side in ((panel.left_slant, -1), (panel.right_slant, 1)):
+        for ring in panel.rings if slant else ():
+            assert slant
+            y = slant.y(np.vstack([ring.left, ring.right])) - panel.start
+            if (y.max() > panel.width) if side < 0 else (y.min() < 0):
+                return True
+    return False
 
 
 def inspect_step(path: Path) -> StepFile:
@@ -99,8 +165,8 @@ def inspect_step(path: Path) -> StepFile:
 
 
 def _inspect(solid: Solid) -> Body:
-    found: list[tuple[tuple[int, float, float], Direction]] = []
-    for axis in candidate_axes(solid):
+    found: list[tuple[Rank, Direction]] = []
+    for order, axis in enumerate(candidate_axes(solid)):
         points, _ = turned(solid, axis, 0, False)
         size: Vector = (
             float(np.ptp(points[:, 0])),
@@ -113,13 +179,13 @@ def _inspect(solid: Solid) -> Body:
             direction = Direction(
                 wire_axis=axis, cuttable=False, panels=(), size=size, reason=str(error)
             )
-            found.append(((1000, 0, 0), direction))
+            found.append((_WORST, direction))
             continue
         info = tuple(
             PanelInfo(width=p.width, starts_at=p.start, deviation=p.deviation) for p in panels
         )
         found.append(
-            (_rank(panels), Direction(wire_axis=axis, cuttable=True, panels=info, size=size))
+            (_rank(panels, order), Direction(wire_axis=axis, cuttable=True, panels=info, size=size))
         )
     found.sort(key=lambda item: item[0])
     spread = np.ptp(solid.points, axis=0)
@@ -149,21 +215,33 @@ def _panels(shape: SliceShape, files: Path, width: float | None) -> list[Panel]:
     return [Panel(0, width, parametric(shape), 0)]
 
 
-def _placed(part: BlockPart, files: Path, width: float | None) -> PlacedPart:
+def _placed(
+    part: BlockPart,
+    request: SliceRequest,
+    config: MachineConfig,
+    files: Path,
+    width: float | None,
+) -> PlacedPart:
     panels = _panels(part.shape, files, width)
+    if not is_flat(part.shape):
+        panels = split(request, part.placement, panels, config)
     if part.panel >= len(panels):
         raise JobError(f"This part has only {len(panels)} panels.")
     return PlacedPart(turned_panel(panels[part.panel], part.placement), part.placement, panels)
 
 
-def _all_parts(request: SliceRequest, files: Path) -> tuple[list[PlacedPart], float]:
+def _all_parts(
+    request: SliceRequest, config: MachineConfig, files: Path
+) -> tuple[list[PlacedPart], float]:
     """All parts and the width of the block."""
     width = request.block.width if request.block else None
     if width is None:
         # As wide as the widest part that has a width of its own.
-        own = [_placed(p, files, None) for p in request.parts if not is_flat(p.shape)]
+        own = [
+            _placed(p, request, config, files, None) for p in request.parts if not is_flat(p.shape)
+        ]
         width = max((p.panel.width for p in own), default=None)
-    parts = [_placed(p, files, width) for p in request.parts]
+    parts = [_placed(p, request, config, files, width) for p in request.parts]
     assert width is not None  # a flat shape without one was refused
     return parts, width
 
@@ -174,12 +252,12 @@ def slice_part(request: SliceRequest, config: MachineConfig, files: Path) -> Sli
         if request.block is None:
             raise JobError("Enter the size of the block.")
         return plan_foam_test(request, request.shape, config)
-    parts, width = _all_parts(request, files)
+    parts, width = _all_parts(request, config, files)
     if len(parts) == 1:
-        (part,) = parts
-        panels = list(part.panels)
-        panels[request.panel] = part.panel
-        return plan(request, panels, config)
+        make = plan_ends if request.cut == "ends" else plan
+        return make(request, parts[0].panels, config)
+    if request.cut == "ends":
+        raise JobError("Slanted ends can only be cut while the part has a block of its own.")
     return plan(request, parts[0].panels, config, put_together(parts, width, request.cutting.kerf))
 
 
@@ -188,14 +266,14 @@ def arrange_parts(asked: ArrangeRequest, config: MachineConfig, files: Path) -> 
 
     The block also gets as wide as its widest part.
     """
-    parts, width = _all_parts(asked.request, files)
+    parts, width = _all_parts(asked.request, config, files)
     widest = max(part.panel.width for part in parts)
     if asked.request.block and widest > width + 1e-6:
         block = asked.request.block.model_copy(update={"width": widest})
         asked = asked.model_copy(
             update={"request": asked.request.model_copy(update={"block": block})}
         )
-        parts, width = _all_parts(asked.request, files)
+        parts, width = _all_parts(asked.request, config, files)
     flat = [is_flat(part.shape) for part in asked.request.parts]
     return arrange(asked, parts, flat, width, config)
 

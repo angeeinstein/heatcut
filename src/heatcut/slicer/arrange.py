@@ -27,6 +27,7 @@ from heatcut.slicer.corners import Bows
 from heatcut.slicer.kerf import compensate
 from heatcut.slicer.models import ArrangeRequest, BlockPart, Placement, SliceRequest
 from heatcut.slicer.parts import CLOSEST_MM, PlacedPart, turned_panel
+from heatcut.slicer.pins import snapped
 
 TIME_S = 4.0
 """For trying other arrangements after the first one."""
@@ -422,7 +423,8 @@ def _placed(
             (config.horizontal.min_position.value + config.horizontal.max_position.value - length)
             / 2
         )
-    block = Block(x=max(lowest, min(x, last)), length=length, height=height, width=width)
+    x = snapped(config, max(lowest, min(x, last)), lowest)
+    block = Block(x=x, length=length, height=height, width=width)
     parts: list[BlockPart] = []
     for i, part in enumerate(request.parts):
         way, px, pz = found.places[i]
