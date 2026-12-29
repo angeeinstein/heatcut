@@ -42,7 +42,13 @@ def describe(cutting: Cutting) -> dict[str, Any]:
             for face, deviation in deviations.items()
         },
         "measured": {
-            "pieces": [round(piece.height, 1) for piece in measured.pieces],
+            "pieces": [
+                {
+                    "at": [round(value, 1) for value in piece.middle],
+                    "height": round(piece.height, 1),
+                }
+                for piece in measured.pieces
+            ],
             "slits": [[round(slit.side, 1), round(slit.middle, 1)] for slit in measured.slits],
         },
     }

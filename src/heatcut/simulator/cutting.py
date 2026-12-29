@@ -505,6 +505,7 @@ class LoosePiece:
 
     length: float
     height: float
+    middle: Point
 
 
 @dataclass(frozen=True, slots=True)
@@ -542,7 +543,7 @@ def measure(sections: Sequence[Sequence[Polygon]]) -> Measured:
         x0, _, x1, _ = piece.bounds
         x = (x0 + x1) / 2
         height = piece.intersection(LineString([(x, -1), (x, 10000)])).length
-        pieces.append(LoosePiece(x1 - x0, height))
+        pieces.append(LoosePiece(x1 - x0, height, (x, piece.centroid.y)))
     at_side = _slits(block[0])
     slits = [
         OpenSlit(side=beside, middle=depth)

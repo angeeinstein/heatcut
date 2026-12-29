@@ -1,18 +1,26 @@
-import { useEffect, useState } from 'react';
-import type { Job, JobSpec } from './api';
+import { useEffect, useMemo, useState } from 'react';
+import type { Job, JobSpec, Setting } from './api';
 import { post } from './api';
+import { PaceChoice, Photo } from './paces';
 import { Dialog, duration } from './parts';
 import { go, run, useStore } from './store';
 
 export interface Cut { spec: JobSpec; project: string | null }
 
 /** Last question before the towers move and the wire gets hot. */
-export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => void }) {
+export function CutDialog({ spec: planned, project, onClose }: Cut & { onClose: () => void }) {
+  const [setting, setSetting] = useState<Setting | null>(null); // chosen for this cut only
+  const spec = useMemo(() => (setting ? { ...planned, cutting: { ...planned.cutting, ...setting } } : planned), [planned, setting]);
+  const library = useStore((s) => s.library);
+  const materialId = library?.projects.find((p) => p.id === project)?.material;
+  const material = library?.materials.find((m) => m.id === materialId);
+  const test = spec.shape.kind === 'foam_test' ? spec.shape : null;
   const state = useStore((s) => s.live?.machine?.state);
   const action = useStore((s) => s.live?.action ?? null);
   const simulated = useStore((s) => s.live?.target === 'simulator');
   const position = useStore((s) => JSON.stringify(s.live?.machine?.position));
-  const [job, setJob] = useState<Job | null>(null);
+  const [sliced, setSliced] = useState<{ job: Job; from: JobSpec } | null>(null);
+  const job = sliced?.from === spec ? sliced.job : null;
   const [problem, setProblem] = useState<string | null>(null);
   const [placed, setPlaced] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -22,7 +30,7 @@ export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => voi
     Promise.all([post<Job>('/job/preview', spec), post<{ blocked: string | null }>('/job/ready', spec)]).then(
       ([preview, { blocked }]) => {
         if (!current) return;
-        setJob(preview);
+        setSliced({ job: preview, from: spec });
         setProblem(blocked);
       },
       (error: Error) => current && setProblem(error.message),
@@ -46,7 +54,13 @@ export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => voi
         Place the block on the table from x = {block.x} to {block.x + block.length} mm, centred between the towers.
         It must be {block.width} mm wide and {block.height} mm high. The towers will move, and the wire gets hot.
       </p>}
-      <p className="mut n">{spec.cutting.speed} mm/s at {spec.cutting.power} W{job && `, about ${duration(job.cutting_time)}`}{job && job.panels.length > 1 && `. This is panel ${spec.panel + 1} of ${job.panels.length}.`}</p>
+      {material && !test && !spec.gcode && (
+        <div className="row" style={{ alignItems: 'flex-start' }}>
+          <Photo material={material} />
+          <div style={{ flex: 1, minWidth: 0 }}><PaceChoice material={material} cutting={spec.cutting} onChange={setSetting} /></div>
+        </div>
+      )}
+      <p className="mut n">{test ? `${test.strips.length} strips at different speeds` : `${spec.cutting.speed} mm/s at ${spec.cutting.power} W`}{job && `, about ${duration(job.cutting_time)}`}{job && job.panels.length > 1 && `. This is panel ${spec.panel + 1} of ${job.panels.length}.`}</p>
       {(problem ?? wait) && <p className="er" role="alert">{problem ?? wait}</p>}
       {!simulated && <label className="row" style={{ minHeight: 40, cursor: 'pointer' }}>
         <input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />

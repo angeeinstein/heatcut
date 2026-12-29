@@ -103,7 +103,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
 
 function Numbers({ progress }: { progress: Progress | null }) {
   const heater = useHeater();
-  const speed = useStore((s) => s.job?.spec.cutting.speed);
+  const speed = useStore((s) => (s.job?.spec.shape.kind === 'foam_test' ? undefined : s.job?.spec.cutting.speed)) // a test cut has many;
   const factor = useStore((s) => s.live?.time_factor ?? 1);
   const doneAt = progress && timeOfDay(new Date(Date.now() + (progress.remaining * 1000) / factor));
   const numbers = [
@@ -127,7 +127,8 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
   const deviations = useStore((s) => s.foam?.deviations);
   if (!cut || cut.spec.name !== name) return null;
   const good = cut.result === 'finished';
-  const off = good && deviations ? Math.max(...Object.values(deviations).flatMap((face) => [face.too_large, face.too_small])) : null;
+  const test = good && cut.project && cut.spec.shape.kind === 'foam_test';
+  const off = good && !test && deviations ? Math.max(...Object.values(deviations).flatMap((face) => [face.too_large, face.too_small])) : null;
   return (
     <div className="pad stack" style={{ gap: 10 }}>
       <div className="row">
@@ -139,7 +140,8 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
         </span>
       </div>
       <div className="g2">
-        <button className="btn pri" onClick={() => onAgain({ spec: cut.spec, project: cut.project })}>Cut again</button>
+        {test && <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => go(`prepare/${cut.project}`)}>Enter the measurements</button>}
+        <button className={test ? 'btn' : 'btn pri'} onClick={() => onAgain({ spec: cut.spec, project: cut.project })}>Cut again</button>
         <button className="btn" onClick={() => useStore.setState({ finished: false })}>Close</button>
       </div>
     </div>

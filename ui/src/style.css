@@ -200,3 +200,9 @@ fieldset:disabled{opacity:.55}
 .pin .dots .on{background:var(--ac);border-color:var(--ac)}
 .pin .keys{display:grid;grid-template-columns:repeat(3,72px);gap:8px}
 .pin .keys .btn{height:52px;padding:0;font-size:18px!important}
+.photo{width:40px;height:40px;object-fit:cover;border-radius:4px;display:block;flex:none}
+.photo.large{width:88px;height:88px}
+.strips{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px 12px;align-items:center}
+.strips .fd{width:110px;margin:0}
+.steps{margin:0;padding-left:30px;display:flex;flex-direction:column;gap:8px}
+.tbl.tight td,.tbl.tight th{padding:7px 6px}
