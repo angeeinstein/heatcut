@@ -1,0 +1,25 @@
+# Foam and wire physics.
+#
+# NOT CALIBRATED. The values come from general material properties, not from test cuts on this
+# machine. Fit them with `python -m heatcut.calibration`; see docs/WIRE_PHYSICS.md.
+#
+# confidence: measured | approximate | placeholder (all placeholders are in OPEN_QUESTIONS.md)
+
+[wire]
+air_loss = { value = 1.0e-4, unit = "W/(mm K)", confidence = "placeholder", note = "Heat lost to air per mm of wire; gives about 330 C at 31 W/m, typical for 0.25 mm NiCr" }
+heat_capacity = { value = 1.85e-4, unit = "J/(mm K)", confidence = "placeholder", note = "0.25 mm NiCr: 8400 kg/m3, 450 J/(kg K)" }
+tension = { value = 10, unit = "N", confidence = "placeholder", note = "Spring force unknown" }
+
+[materials.xps]
+name = "XPS"
+melt_energy = { value = 6.9e-3, unit = "J/mm^3", confidence = "placeholder", note = "33 kg/m3, heated by 140 K at 1.5 J/(g K)" }
+melt_temperature = { value = 160, unit = "C", confidence = "placeholder", note = "Temperature at which the foam gives way" }
+gap_conductance = { value = 2.0e-4, unit = "W/K", confidence = "placeholder", note = "Heat flow per mm of wire and K is this divided by the kerf" }
+drag = { value = 1.0e-4, unit = "N/mm", confidence = "placeholder", note = "Force on the wire at half of the highest cutting speed" }
+
+[materials.eps]
+name = "EPS"
+melt_energy = { value = 4.2e-3, unit = "J/mm^3", confidence = "placeholder", note = "20 kg/m3, heated by 140 K at 1.5 J/(g K)" }
+melt_temperature = { value = 160, unit = "C", confidence = "placeholder", note = "Temperature at which the foam gives way" }
+gap_conductance = { value = 2.0e-4, unit = "W/K", confidence = "placeholder", note = "Heat flow per mm of wire and K is this divided by the kerf" }
+drag = { value = 1.0e-4, unit = "N/mm", confidence = "placeholder", note = "Force on the wire at half of the highest cutting speed" }
