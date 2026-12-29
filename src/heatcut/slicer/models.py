@@ -11,6 +11,8 @@ from heatcut.jobs import Block, Circle, Rectangle
 Point = tuple[float, float]
 """x and z in mm."""
 Vector = tuple[float, float, float]
+FirstSide = Literal["auto", "top", "underside"]
+"""Which side of the part is cut first."""
 
 
 class _Model(BaseModel):
@@ -113,6 +115,12 @@ class Cutting(_Model):
     The default is a fit to the uncalibrated wire physics of the simulator."""
     power_follows_speed: Annotated[float, Field(ge=0, le=1)] = 0
     """Share of the power that is reduced along with the mean speed of the wire."""
+    kerf_power_exponent: Annotated[float, Field(ge=0, le=5)] = 1.9
+    """How the gap narrows with less power: kerf * (local power / power) ** exponent.
+    The default is a fit to the uncalibrated wire physics of the simulator."""
+    less_power_if_thin: Annotated[float, Field(ge=0, le=0.5)] = 0
+    """Share of the power that is left out where the part is thin, at the same speed. It is less
+    if the wire would otherwise become too cold to melt its way."""
 
 
 class HoleEntry(_Model):
@@ -133,8 +141,11 @@ class SliceRequest(_Model):
     """None uses the smallest block that works."""
     placement: Placement = Placement()
     cutting: Cutting
+    first_side: FirstSide = "auto"
+    """Which side of each outer outline is cut first. "auto" is the top."""
     entry: Point | None = None
-    """Near which point the wire first meets the part. None is the front, at the lowest x.
+    """Near which point the wire first meets the part. None is the front, at the lowest x, or the
+    back if the part is much thinner there.
 
     Seen on the left end, in mm from the middle of the bounding box of all its outlines, so that
     it stays valid when the block or the placement changes.

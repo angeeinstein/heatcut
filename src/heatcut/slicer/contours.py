@@ -36,6 +36,8 @@ class RingPair:
     hole: bool = False
     bow: npt.NDArray[np.bool_] | None = None
     """For a path of the wire: the points that turn in the waste beyond a sharp corner."""
+    heat: Array | None = None
+    """For a path of the wire: share of the wire power at each point. None is all of it."""
 
     @property
     def beside_part(self) -> Indices:
@@ -47,6 +49,28 @@ class RingPair:
     def at(self, t: float) -> Array:
         """The outline between the two ends: 0 is left, 1 is right."""
         return self.left + (self.right - self.left) * t
+
+
+def dense(ring: RingPair, spacing: float) -> RingPair:
+    """Add points on long steps, so that something can change or begin on a straight edge."""
+    ends = [np.vstack([side, side[:1]]) for side in (ring.left, ring.right)]
+    way = np.maximum(*(np.hypot(*np.diff(side, axis=0).T) for side in ends))
+    index = np.concatenate(
+        [i + np.arange(n) / n for i, n in enumerate(np.ceil(way / spacing).clip(1).astype(int))]
+    )
+    whole = np.arange(len(way) + 1)
+    left, right = (
+        np.column_stack([np.interp(index, whole, side[:, k]) for k in (0, 1)]) for side in ends
+    )
+    bow, heat = None, None
+    if ring.bow is not None:
+        # Between two points of a bow there is only bow.
+        before = np.floor(index).astype(int)
+        whole_bow = np.append(ring.bow, ring.bow[0])
+        bow = whole_bow[before] | ((index > before) & whole_bow[before + 1])
+    if ring.heat is not None:
+        heat = np.interp(index, whole, np.append(ring.heat, ring.heat[0]))
+    return RingPair(left, right, ring.hole, bow, heat)
 
 
 def signed_area(ring: Array) -> float:

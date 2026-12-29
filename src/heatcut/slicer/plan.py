@@ -15,9 +15,9 @@ from heatcut.axes import Axis, AxisPosition
 from heatcut.config import MachineConfig
 from heatcut.jobs import CLEARANCE_MM, MIN_WALL_MM, Block, CutMove, Job, JobError, max_wire_power
 from heatcut.limits import check_position
-from heatcut.slicer.contours import Array, Indices, RingPair
+from heatcut.slicer.contours import Array, Indices, RingPair, dense
 from heatcut.slicer.corners import Bows, Fits
-from heatcut.slicer.kerf import compensate, evened, kerf_at
+from heatcut.slicer.kerf import compensate, evened, kerf_at, least_heat, with_material_left
 from heatcut.slicer.models import (
     Check,
     Cutting,
@@ -30,12 +30,17 @@ from heatcut.slicer.models import (
 )
 from heatcut.slicer.route import NoRoute, Outside, Route, plan_route
 from heatcut.slicer.ruled import Panel
+from heatcut.slicer.thin import TOO_THIN_LENGTH_MM, TOO_THIN_MM, GentleHeat, Thickness, too_thin
 
 PATH_TOLERANCE_MM = 0.01
 """How far the path may be from the exact one when points are left out."""
 MAX_DEVIATION_MM = 0.3
 """More than this between the expected part and its target is worth a warning."""
 _MIN_MOVE_MM = 1e-4
+_HEAT_TOLERANCE_S = 0.05
+"""The heat that went into the wire at any time may be off by this many seconds at full power."""
+_THIN_END = 0.5
+"""The wire comes in from the back if the part is thinner there by this factor."""
 _BOW_WALL_MM = 1.0
 """Foam between a bow and the outside of the block."""
 
@@ -54,6 +59,8 @@ class _Timed:
     speed_left: Array
     speed_right: Array
     """mm/s on the ends of the part for each move."""
+    heat: Array
+    """Share of the wire power for each move, for thin places."""
 
 
 def _simplified(path: Array, tolerance: float) -> Indices:
@@ -97,9 +104,13 @@ def _time(
     fastest = np.array([config.horizontal.max_speed.value, config.vertical.max_speed.value] * 2)
     durations = np.maximum(wanted, np.max(np.abs(np.diff(holders, axis=0)) / fastest, axis=1))
 
-    # Leave out points that lie on a straight line, as long as the pace stays the same.
+    # Leave out points that lie on a straight line, as long as pace and power stay the same.
     clock = np.concatenate([[0.0], np.cumsum(durations)])
-    keep = _simplified(np.hstack([holders, clock[:, None] * 0.02]), PATH_TOLERANCE_MM)
+    heated = np.concatenate([[0.0], np.cumsum(durations * (route.heat[1:] + route.heat[:-1]) / 2)])
+    keep = _simplified(
+        np.column_stack([holders, clock * 0.02, heated * PATH_TOLERANCE_MM / _HEAT_TOLERANCE_S]),
+        PATH_TOLERANCE_MM,
+    )
     durations = np.diff(clock[keep])
     long_enough = np.ones(len(keep), dtype=bool)
     long_enough[1:] = np.max(np.abs(np.diff(holders[keep], axis=0)), axis=1) > _MIN_MOVE_MM
@@ -115,13 +126,14 @@ def _time(
         durations,
         _lengths(left) / durations,
         _lengths(right) / durations,
+        np.diff(heated[keep]) / durations,
     )
 
 
 def _powers(cutting: Cutting, timed: _Timed) -> Array:
     mean = (timed.speed_left + timed.speed_right) / 2 / cutting.speed
     share = cutting.power_follows_speed
-    return cutting.power * (1 - share + share * np.clip(mean, 0, 1))
+    return cutting.power * (1 - share + share * np.clip(mean, 0, 1)) * timed.heat
 
 
 def _longest_stop(timed: _Timed, speed: float) -> float:
@@ -147,7 +159,7 @@ def expected_deviation(
     for t in (0.0, 0.5, 1.0):
         path = timed.left + (timed.right - timed.left) * t
         share = evened(_lengths(path), timed.durations * cutting.speed)
-        radius = np.maximum(kerf_at(cutting, share) / 2, 1e-3)
+        radius = np.maximum(kerf_at(cutting, share, timed.heat) / 2, 1e-3)
         lines = shapely.linestrings(np.stack([path[:-1], path[1:]], axis=1))
         gap = shapely.union_all(shapely.buffer(lines, radius, quad_segs=12))
         target = _region([ring.at(t) for ring in rings])
@@ -211,6 +223,18 @@ def _bow_fits(
         )
 
     return fits
+
+
+def _thin_end_at_back(ring: RingPair) -> bool:
+    """Whether the end at high x is much thinner than the one at low x."""
+    outline = Polygon(ring.at(0.5)).buffer(0)
+    low_x, low_z, high_x, high_z = outline.bounds
+
+    def height(share: float) -> float:
+        x = low_x + (high_x - low_x) * share
+        return float(outline.intersection(LineString([(x, low_z), (x, high_z)])).length)
+
+    return height(0.95) < _THIN_END * height(0.05)
 
 
 def _moved(point: Point, by: Array) -> Point:
@@ -349,11 +373,22 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         level="warning",
     )
 
+    sections = [_region([ring.at(t) for ring in rings]) for t in (0.0, 0.5, 1.0)]
+    thickness = Thickness(sections)
+    gentle = GentleHeat(thickness, least_heat(cutting, config.wire.diameter.value))
+    thin = max(too_thin(dense(with_material_left(ring), 1.0), thickness) for ring in rings)
+    check(
+        "thin",
+        thin > TOO_THIN_LENGTH_MM,
+        f"The part is thinner than {TOO_THIN_MM:g} mm over a length of {thin:.0f} mm. Foam that "
+        "thin probably melts through or warps.",
+        level="warning",
+    )
     paths, without_bow = [], 0
     bows = Bows(request.corner_bow, _bow_fits(rings, block, y, panel.width, cutting, config))
     for ring in rings:
         found, missing = compensate(
-            ring, panel.width, cutting, bows if request.corner_bow else None
+            ring, panel.width, cutting, bows if request.corner_bow else None, gentle
         )
         paths.append(found)
         without_bow += missing
@@ -382,12 +417,21 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         if wish.hole in kept and rings[wish.hole].hole
     }
     remaining = [path for path in paths if path]
+    # The thin end is set free last, so it does not hang loose while the rest is cut.
+    outer = [ring for ring in rings if not ring.hole]
+    from_back = (
+        len(outer) == 1
+        and outside.back <= config.horizontal.max_position.value
+        and _thin_end_at_back(outer[0])
+    )
     try:
         route = plan_route(
             remaining,
             outside,
             _moved(request.entry, middle_left) if request.entry else None,
             starts,
+            request.first_side,
+            from_back,
         )
     except NoRoute as error:
         checks.append(Check(id="route", level="error", text=str(error)))
