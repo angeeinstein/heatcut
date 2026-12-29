@@ -373,3 +373,14 @@ Chromium may open HeatCut only. The computer's own page is the same interface wi
 which adds a keyboard and hides what needs another window. The keyboard types into the field itself
 instead of a dialog of its own, so the checks of the G-code editor stay visible. Its OK key does not
 send Enter, because Enter moves the machine in some fields.
+
+## 2026-12-29: Prepare folds away what is rarely changed
+
+Prepare had grown with every feature. Name, material, careful/normal/fast, parts and problems stay
+in sight. Position, block size, fine-tuning, wire entry, how to arrange and the older STEP options
+are folded, with their current values in the closed line. The browser remembers what was opened.
+
+- Nothing was removed. A fold opens by itself where it is needed: wire entry in the Entry view,
+  fine-tuning without a material. "Fit the block" appears outside the fold when the block is too small.
+- Checks list only problems; what is fine is one line that opens.
+- After a finished cut of a part in several blocks, the Dashboard leads to the next block.

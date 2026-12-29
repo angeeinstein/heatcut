@@ -15,6 +15,7 @@ interface Store {
   job: Job | null; // the last started cut
   opening: boolean; // a STEP file is being read
   foam: Foam | null; // on the simulated table, while it is watched
+  next: { project: string; panel: number; cut: 'shape' | 'ends' } | null; // what Prepare shall show when it opens the project
   finished: boolean; // a cut has ended and its result was not dismissed yet
   heat: { time: number; power: number }[]; // the last minute
   toast: { id: number; text: string } | null;
@@ -39,6 +40,7 @@ export const useStore = create<Store>(() => ({
   job: null,
   opening: false,
   foam: null,
+  next: null,
   finished: false,
   heat: [],
   toast: null,

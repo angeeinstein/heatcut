@@ -3,7 +3,7 @@ import { mdiClose, mdiFileUploadOutline } from '@mdi/js';
 import type { Airfoil, BlockPart, Font, OutlineShape, Shape, StepFile, StepShape, TextShape, WingShape } from './api';
 import { get, post } from './api';
 import { pickFile } from './files';
-import { Field, Icon, NumberField } from './parts';
+import { Field, Fold, Icon, NumberField } from './parts';
 import { readDrawing } from './BlockParts';
 import { run, showError } from './store';
 
@@ -131,6 +131,8 @@ export function StepFields({ shape, source, change }: {
           ])}
         />
       )}
+      <Fold id="step" title="More" summary={[shape.silhouette && 'only the outline', (shape.tolerance ?? 0.2) !== 0.2 && `up to ${shape.tolerance} mm off`].filter(Boolean).join(', ')}>
+      <div className="pad stack">
       {/* Older projects turn the part here, newer ones in its position. */}
       {shape.roll !== 0 && <NumberField label="Turned in the file" unit="°" value={shape.roll} onChange={(roll) => set({ roll })} />}
       <NumberField label="Largest deviation of the straight wire" unit="mm" value={shape.tolerance ?? 0.2} onChange={(tolerance) => set({ tolerance })} />
@@ -142,6 +144,8 @@ export function StepFields({ shape, source, change }: {
       <label className="row" style={{ cursor: 'pointer' }}>
         <input type="checkbox" checked={shape.silhouette} onChange={(e) => set({ silhouette: e.target.checked })} />Cut only the outline
       </label>
+      </div>
+      </Fold>
     </>
   );
 }

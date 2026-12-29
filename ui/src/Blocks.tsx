@@ -24,15 +24,24 @@ export function stepsOf(panels: PanelInfo[]): Step[] {
   });
 }
 
+/** The first cut after this one that is still to be made, or before it if there is none. */
+export function useNext(project: Project | undefined, job: Job | null): Step | null {
+  const finished = useFinished(project);
+  if (!project || !job || job.spec.others?.length || job.spec.gcode) return null;
+  const steps = stepsOf(job.panels);
+  const at = steps.findIndex(({ panel, cut }) => panel === job.spec.panel && cut === (job.spec.cut ?? 'shape'));
+  return [...steps.slice(at + 1), ...steps.slice(0, at)].find((step) => !finished(step)) ?? null;
+}
+
 /** Whether this cut of the project as it is now was finished on the chosen machine. */
-function useFinished(project: Project): (step: Step) => boolean {
+function useFinished(project: Project | undefined): (step: Step) => boolean {
   const cuts = useStore((s) => s.library?.cuts);
   const target = useStore((s) => s.live?.target);
   const part = ({ shape, foam, others, placement: { turn, flip, mirror } }: JobSpec) =>
     JSON.stringify([shape, foam ?? null, others ?? [], turn ?? 0, !!flip, !!mirror]);
-  const wanted = part(project.spec);
+  const wanted = project && part(project.spec);
   const done = new Set(
-    cuts?.filter((c) => c.project === project.id && c.target === target && c.result === 'finished' && part(c.spec) === wanted)
+    cuts?.filter((c) => c.project === project?.id && c.target === target && c.result === 'finished' && part(c.spec) === wanted)
       .map((c) => `${c.spec.panel} ${c.spec.cut ?? 'shape'}`),
   );
   return ({ panel, cut }) => done.has(`${panel} ${cut}`);

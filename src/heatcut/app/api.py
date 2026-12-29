@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
+import anyio
 from fastapi import APIRouter, FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -490,17 +491,16 @@ def _routes(core: Core) -> APIRouter:
                 except (BackendError, OSError, TimeoutError) as error:
                     await send({"type": "error", "text": str(error)})
 
-        tasks = [asyncio.create_task(push()), asyncio.create_task(receive())]
         try:
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            # The first of the two that fails, usually because the browser is gone, ends both.
+            # Not asyncio.TaskGroup: if the whole request is cancelled at the same moment, that
+            # cancels again in a way the web framework does not recognize as its own.
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(push)
+                tasks.start_soon(receive)
+        except* (WebSocketDisconnect, RuntimeError, TimeoutError, ValueError):
+            pass
         finally:
-            for task in tasks:
-                task.cancel()
-            for result in await asyncio.gather(*tasks, return_exceptions=True):
-                if isinstance(result, Exception) and not isinstance(
-                    result, (WebSocketDisconnect, RuntimeError, TimeoutError, ValueError)
-                ):
-                    raise result
             # The browser is gone, so nobody can let go of the button any more.
             with contextlib.suppress(BackendError, OSError, TimeoutError):
                 await controller.release_jog(client)

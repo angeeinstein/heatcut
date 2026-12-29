@@ -212,13 +212,20 @@ class _Search:
             put(i, way, round(x / cell), round(z / cell))
             places[i] = way, x, z
         for i in order:
-            best: tuple[tuple[float, float, float], _Way, int, int] | None = None
+            best: tuple[tuple[float, float, float], _Way, int, int, float] | None = None
             for way in ways[i]:
                 # Middles that keep the part inside the block and the wire above the table
                 x0 = math.ceil(-way.low[0] / cell)
                 x1 = math.floor((longest - way.high[0]) / cell)
                 z0 = math.ceil(way.lowest / cell)
-                z1 = math.floor((height - way.high[1]) / cell)
+                room = height - float(way.high[1])
+                z1 = math.floor(room / cell)
+                exact = 0.0
+                if z1 < z0 and room >= way.lowest - 1e-6:
+                    # A tight block, where the only possible height lies between two cells.
+                    middle = (way.lowest + room) / 2
+                    z0 = z1 = round(middle / cell)
+                    exact = middle - z0 * cell
                 if x1 < x0 or z1 < z0:
                     continue
                 touching = sum(
@@ -239,10 +246,12 @@ class _Search:
                 end = max(length, (cx + x0) * cell + float(way.high[0]))
                 score = end, (cx + x0) * cell + float(way.high[0]), cz * cell
                 if best is None or score < best[0]:
-                    best = score, way, cx + x0, cz + z0
+                    best = score, way, cx + x0, cz + z0, exact
             if best is None:
                 return None
-            put(i, best[1], best[2], best[3])
+            put(i, *best[1:4])
+            way, x, z = places[i]
+            places[i] = way, x, z + best[4]
         return _Found(length, height, places)
 
 
@@ -304,7 +313,8 @@ def arrange(
     span = np.max([w.high - w.low for o in ways.values() for w in o], axis=0)
     room = np.minimum([longest, highest], np.maximum(room, 2 * span))
     if fixed and block:
-        room = np.maximum(room, [block.length, block.height])
+        higher = min(highest, block.height + float(span[1]) + _STEP_MM)
+        room = np.maximum(room, [block.length, max(higher, block.height)])
     table = _Table(room[0], room[1], float(span.max()) / cell + 8, cell)
     for options in ways.values():
         for way in options:
@@ -329,8 +339,12 @@ def arrange(
     orders = [sorted(moving, key=lambda i: -size(i, by)) for by in (2, 0, 1)]
     best = _best(search, free, heights, orders, float(room[0]))
     if best is None and fixed and not asked.keep_height:
-        # The block must get higher for the new part.
-        best = _best(search, free, _heights(free, highest)[-1:], orders, float(room[0]))
+        # The block must get higher, for a high part or because the table is full.
+        assert block
+        alone = _heights(free, highest)[-1]
+        above = min(highest, _up(block.height + float(span[1])))
+        heights = sorted({h for h in (alone, above) if h > block.height})
+        best = _best(search, free, heights, orders, float(room[0])) if heights else None
     if best is None:
         raise JobError(
             "There is no room for all parts in a block of this height. "
@@ -416,13 +430,13 @@ def _placed(
     spare = (length - found.length) / 2 if not fixed else 0.0
     lowest = CLEARANCE_MM + config.horizontal.min_position.value
     last = config.horizontal.max_position.value - length
+    # In the middle of the travel the towers have the most room, also beyond a tapered part. So a
+    # block that grows starts where it did only if that leaves as much room behind it.
+    x: float = round(
+        (config.horizontal.min_position.value + config.horizontal.max_position.value - length) / 2
+    )
     if old:
-        x = old.x
-    else:
-        x = round(
-            (config.horizontal.min_position.value + config.horizontal.max_position.value - length)
-            / 2
-        )
+        x = min(old.x, x)
     x = snapped(config, max(lowest, min(x, last)), lowest)
     block = Block(x=x, length=length, height=height, width=width)
     parts: list[BlockPart] = []

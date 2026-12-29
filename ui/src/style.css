@@ -81,6 +81,16 @@ body{background:var(--bg)}
 button.li{cursor:pointer}
 button.li:hover{background:var(--l)}
 button.li[aria-pressed=true]{background:var(--acs);box-shadow:inset 3px 0 var(--ac)}
+.fold{border-top:1px solid var(--l)}
+.panel>.fold:first-child,.fold>:not(summary){border-top:0}
+.fold>summary{border-top:0;cursor:pointer;list-style:none;min-height:42px}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary:hover{background:var(--l)}
+.fold>summary>.name{text-align:right}
+.fold>.pad{padding-top:6px}
+.pad>.fold{margin:0 -12px}
+.pad>.fold:last-child{margin-bottom:-12px}
+.old{opacity:.55}
 .con{font-family:"Roboto Mono",monospace;font-size:13px;height:228px;overflow:auto;display:flex;flex-direction:column-reverse;padding:10px 12px}
 .con div{display:grid;grid-template-columns:46px minmax(0,1fr);padding:1px 0}
 .con .c{color:var(--act);cursor:pointer;background:none;border:0;padding:0;text-align:left;font:inherit}

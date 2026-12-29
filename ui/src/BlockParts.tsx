@@ -7,7 +7,7 @@ import {
 import type { BlockPart, Drawing, JobSpec, Placement } from './api';
 import { partsOf, post } from './api';
 import { pickFile } from './files';
-import { Dialog, Icon, NumberField, describe } from './parts';
+import { Dialog, Fold, Icon, NumberField, describe } from './parts';
 import { DEFAULT_SHAPES, type SimpleKind } from './Projects';
 import { uploadStep } from './step';
 import { showError } from './store';
@@ -77,12 +77,18 @@ export function PartsPanel({ spec, source, active, busy, onActive, onWork, onRem
             <button className="btn" disabled={busy || Number.isNaN(spacing)} onClick={() => onWork(() => arrange(spec, { keep_height: keepHeight, may_turn: mayTurn, spacing }))}>
               <Icon path={mdiViewGridOutline} />{busy ? 'Arranging…' : 'Arrange to save foam'}
             </button>
-            <label className="row" style={{ cursor: 'pointer' }}><input type="checkbox" checked={mayTurn} onChange={(e) => setMayTurn(e.target.checked)} />Parts may be turned</label>
-            <label className="row" style={{ cursor: 'pointer' }}><input type="checkbox" checked={keepHeight} onChange={(e) => setKeepHeight(e.target.checked)} />Keep the height of the block</label>
-            <NumberField label="Foam between parts" unit="mm" value={spacing} onChange={setSpacing} />
           </>
         )}
       </div>
+      {parts.length > 1 && (
+        <Fold id="arrange" title="How to arrange">
+          <div className="pad stack" style={{ gap: 12 }}>
+            <label className="row" style={{ cursor: 'pointer' }}><input type="checkbox" checked={mayTurn} onChange={(e) => setMayTurn(e.target.checked)} />Parts may be turned</label>
+            <label className="row" style={{ cursor: 'pointer' }}><input type="checkbox" checked={keepHeight} onChange={(e) => setKeepHeight(e.target.checked)} />Keep the height of the block</label>
+            <NumberField label="Foam between parts" unit="mm" value={spacing} onChange={setSpacing} />
+          </div>
+        </Fold>
+      )}
       {adding && <AddDialog onAdd={add} onClose={() => setAdding(false)} />}
     </section>
   );
@@ -124,6 +130,10 @@ function AddDialog({ onAdd, onClose }: { onAdd: (part: BlockPart) => void; onClo
     </Dialog>
   );
 }
+
+/** How a part lies, in a few words. With several parts, every one is moved. */
+export const lies = ({ x, z, turn, flip, mirror }: Placement, single: boolean) =>
+  [single && (x || z) && 'moved', turn && `turned ${turn}°`, flip && 'turned around', mirror && 'mirrored'].filter(Boolean).join(', ');
 
 /** How the chosen part lies in the block. */
 export function PlacementFields({ placement, set }: { placement: Placement; set: (changes: Partial<Placement>) => void }) {

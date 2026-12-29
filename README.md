@@ -108,7 +108,7 @@ Needs Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```
 uv sync
-uv run pytest
+uv run pytest -n auto
 uv run mypy
 uv run ruff check
 ```

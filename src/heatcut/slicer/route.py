@@ -17,6 +17,8 @@ from heatcut.slicer.contours import Array, Indices, RingPair, dense
 from heatcut.slicer.models import FirstSide, Point
 
 _CANDIDATES = 200
+_CANDIDATES_FOR_ALL = 60
+"""Fewer, because every point is joined with every other one."""
 _SPACING_MM = 1.0
 _APPROACH_MM = 6.0
 _UPRIGHT_MM = 0.05
@@ -76,27 +78,33 @@ class Route:
     """Share of the wire power at each point."""
 
 
-def _some(n: int) -> Indices:
-    return np.unique(np.linspace(0, n - 1, min(n, _CANDIDATES)).astype(int))
+def _some(n: int, most: int) -> Indices:
+    return np.unique(np.linspace(0, n - 1, min(n, most)).astype(int))
 
 
 def _sides(a: RingPair, b: RingPair) -> tuple[tuple[Array, Array], tuple[Array, Array]]:
     return (a.left, b.left), (a.right, b.right)
 
 
-def _connections(a: RingPair, b: RingPair) -> list[tuple[float, int, int]]:
-    """The best connections between two outlines: short, and alike at both ends."""
-    at_a, at_b = (r.beside_part[_some(len(r.beside_part))] for r in (a, b))
+def _connections(a: RingPair, b: RingPair, every: int = 0) -> list[tuple[float, int, int]]:
+    """The best connections between two outlines: short, and alike at both ends.
+
+    With `every`, all connections between that many points on each outline.
+    """
+    most = every or _CANDIDATES
+    at_a, at_b = (r.beside_part[_some(len(r.beside_part), most)] for r in (a, b))
     ways = [q[at_b][None, :, :] - p[at_a][:, None, :] for p, q in _sides(a, b)]
     lengths = [np.linalg.norm(way, axis=2) for way in ways]
     # If the ends go different ways, the middle of the wire hardly moves and melts a wide hole.
     distance = np.maximum(*lengths) + np.linalg.norm(ways[0] - ways[1], axis=2)
-    # One option for each point on b, so that there are alternatives in different places.
-    rows = np.argmin(distance, axis=0)
-    options = [
-        (float(distance[row, k]), int(at_a[row]), int(at_b[k])) for k, row in enumerate(rows)
-    ]
-    return sorted(options)
+    if every:
+        pairs = set(np.ndindex(distance.shape))
+    else:
+        # One option for each point on a and on b, so that there are alternatives in different
+        # places.
+        pairs = set(zip(np.argmin(distance, axis=0).tolist(), range(len(at_b)), strict=True))
+        pairs |= set(zip(range(len(at_a)), np.argmin(distance, axis=1).tolist(), strict=True))
+    return sorted((float(distance[i, k]), int(at_a[i]), int(at_b[k])) for i, k in pairs)
 
 
 def _closest(ring: RingPair, point: Point) -> tuple[float, int]:
@@ -198,9 +206,10 @@ def plan_route(
             parent = min(others, key=lambda k: _closest(rings[k], point)[0])
             chosen[i] = parent, _closest(rings[parent], point)[1]
 
-    def ways_to(i: int, parent: int) -> list[tuple[float, int, int, int]]:
+    def ways_to(i: int, parent: int, every: int = 0) -> list[tuple[float, int, int, int]]:
         if i not in chosen:
-            return [(d, parent, a, b) for d, a, b in _connections(rings[parent], rings[i])]
+            ways = _connections(rings[parent], rings[i], every)
+            return [(d, parent, a, b) for d, a, b in ways]
         if chosen[i][0] != parent:
             return []
         a = chosen[i][1]
@@ -215,8 +224,10 @@ def plan_route(
     placed = {first: root}
     joints: list[Joint] = []
     options = {i: ways_to(i, first) for i in range(len(rings)) if i != first}
-    while options:
-        found: tuple[float, int, int, int, int] | None = None
+    Found = tuple[float, int, int, int, int]
+
+    def nearest(options: Mapping[int, list[tuple[float, int, int, int]]]) -> Found | None:
+        found: Found | None = None
         for i, choices in options.items():
             for d, parent, a, b in sorted(choices):
                 if found and d >= found[0]:
@@ -224,6 +235,18 @@ def plan_route(
                 if clear(between((parent, a), (i, b))):
                     found = (d, i, parent, a, b)
                     break
+        return found
+
+    while options:
+        # The short ways can all be blocked, for example where a tapered part reaches over
+        # another one at only one end.
+        found = nearest(options) or nearest(
+            {
+                i: [way for parent in placed for way in ways_to(i, parent, _CANDIDATES_FOR_ALL)]
+                for i in options
+                if i not in chosen
+            }
+        )
         if not found:
             raise NoRoute(
                 "The wire cannot reach a hole from the chosen point without cutting into "

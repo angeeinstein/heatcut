@@ -5,6 +5,7 @@ import {
 import type { MachineState, Progress } from './api';
 import { post } from './api';
 import { CutDialog, type Cut } from './CutDialog';
+import { useNext } from './Blocks';
 import { JOB_STATES, MachinePanel, MovePanel, WirePanel, useHeater, useIdle } from './machine';
 import { Icon, Panel, Seg, Thumbnail, clock, describeAll, sketch, timeOfDay } from './parts';
 import { go, run, useStore } from './store';
@@ -125,6 +126,7 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
   const cut = useStore((s) => s.library?.cuts.at(-1));
   const name = useStore((s) => s.job?.spec.name);
   const deviations = useStore((s) => s.foam?.deviations);
+  const next = useNext(useStore((s) => s.library?.projects.find((p) => p.id === cut?.project)), useStore((s) => s.job));
   if (!cut || cut.spec.name !== name) return null;
   const good = cut.result === 'finished';
   const test = good && cut.project && cut.spec.shape.kind === 'foam_test';
@@ -141,7 +143,13 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
       </div>
       <div className="g2">
         {test && <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => go(`prepare/${cut.project}`)}>Enter the measurements</button>}
-        <button className={test ? 'btn' : 'btn pri'} onClick={() => onAgain({ spec: cut.spec, project: cut.project })}>Cut again</button>
+        {good && next && (
+          <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => {
+            useStore.setState({ next: { project: cut.project!, panel: next.panel, cut: next.cut } });
+            go(`prepare/${cut.project}`);
+          }}><span className="name">Next: {next.name}</span></button>
+        )}
+        <button className={test || (good && next) ? 'btn' : 'btn pri'} onClick={() => onAgain({ spec: cut.spec, project: cut.project })}>Cut again</button>
         <button className="btn" onClick={() => useStore.setState({ finished: false })}>Close</button>
       </div>
     </div>
