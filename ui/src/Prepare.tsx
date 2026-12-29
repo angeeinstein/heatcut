@@ -235,8 +235,21 @@ function Editor({ project }: { project: Project }) {
                 label="Less power if slow" unit="%" value={Math.round((cutting.power_follows_speed ?? 0) * 100)}
                 onChange={(percent) => changeCutting({ power_follows_speed: percent / 100 })}
               />
+              <NumberField
+                label="Less power if thin" unit="%" value={Math.round((cutting.less_power_if_thin ?? 0) * 100)}
+                onChange={(percent) => changeCutting({ less_power_if_thin: percent / 100 })}
+              />
               <NumberField label="Bow at corners" unit="mm" value={spec.corner_bow ?? 0} onChange={(corner_bow) => change({ corner_bow })} />
             </div>
+            <label className="fd">
+              <span>Cut first</span>
+              <select value={spec.first_side ?? 'auto'} onChange={(e) => change({ first_side: e.target.value as JobSpec['first_side'] })}>
+                <option value="auto">Automatic (top)</option>
+                <option value="top">Top</option>
+                <option value="underside">Underside</option>
+              </select>
+            </label>
+            <div className="mut small">The order and the lower power in thin places are not tested on a real machine yet.</div>
             {material && <Differs material={material} spec={spec} onUse={() => changeCutting(cuttingOf(material))} />}
           </fieldset>
         </section>

@@ -112,6 +112,7 @@ export interface Cutting {
   power: number;
   kerf: number;
   power_follows_speed?: number; // 0 to 1: less power where the wire is slower
+  less_power_if_thin?: number; // 0 to 0.5: less power where the part is thin
 }
 /** From the middle of the block to the middle of the part, in mm. Mirrored first, then turned around, then around the wire. */
 export interface Placement { x: number; z: number; turn?: number; flip?: boolean; mirror?: boolean }
@@ -130,6 +131,7 @@ export interface JobSpec {
   cutting: Cutting;
   entry?: Point | null; // where the wire first meets the part, from the middle of its left end
   hole_entries?: HoleEntry[]; // the others are chosen automatically
+  first_side?: 'auto' | 'top' | 'underside'; // which side of the part is cut first
   corner_bow?: number; // how far the wire runs past a sharp corner before it turns, in mm
   gcode?: string | null; // the program as the user changed it
 }
@@ -140,6 +142,8 @@ export const partsOf = (spec: JobSpec, source = ''): BlockPart[] =>
 
 /** Bow at sharp corners for new projects, in mm. Old ones stay as they are. */
 export const CORNER_BOW = 5;
+/** Share of the power left out in thin places for new projects. Reasoned, not tested on a machine. */
+export const LESS_IF_THIN = 0.2;
 
 export interface PanelInfo {
   width: number;
