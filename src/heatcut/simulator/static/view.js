@@ -12,8 +12,11 @@ const ALARMS = {
 };
 const FACTORS = [1, 5, 20, 100];
 const MAX_POINTS = 50000;
-const HOT = 0xd9480f;
-const COLD = 0x3c4a54;
+const HOT = new THREE.Color(0xff8a1f);
+const COLD = new THREE.Color(0xd5dce1);
+const GLOW_FROM = 100;
+const GLOW_FULL = 250;
+const WIRE_PARTS = 24;
 
 const $ = (id) => document.getElementById(id);
 const geometry = await loadGeometry();
@@ -41,8 +44,8 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 container.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xe9edf0);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa7b0, 2.4));
+scene.background = new THREE.Color(0x121212);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x55616a, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(-800, -1500, 2500);
 scene.add(sun);
@@ -55,7 +58,7 @@ function box(sizeX, sizeY, sizeZ, color) {
   return new THREE.Mesh(new THREE.BoxGeometry(sizeX, sizeY, sizeZ), new THREE.MeshLambertMaterial({ color }));
 }
 
-const table = box(xMax - xMin + 200, span - 60, 30, 0xf6f8f9);
+const table = box(xMax - xMin + 200, span - 60, 30, 0x23282c);
 table.position.set(middle.x, middle.y, -16);
 scene.add(table);
 
@@ -64,7 +67,7 @@ for (let x = Math.ceil(xMin / 100) * 100; x <= xMax; x += 100) gridPoints.push(x
 for (let y = 40; y <= span - 40; y += 100) gridPoints.push(xMin, y, 0, xMax, y, 0);
 scene.add(new THREE.LineSegments(
   new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(gridPoints, 3)),
-  new THREE.LineBasicMaterial({ color: 0xc3ccd3 }),
+  new THREE.LineBasicMaterial({ color: 0x3b444b }),
 ));
 
 function label(text, x, y, z) {
@@ -75,7 +78,7 @@ function label(text, x, y, z) {
   context.font = "600 56px system-ui, sans-serif";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillStyle = "#55636e";
+  context.fillStyle = "#b9c2c9";
   context.fillText(text, 256, 48);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -89,13 +92,13 @@ label(`${xMax} mm`, xMax, -170, 0);
 
 function tower(y, name) {
   const outside = y === 0 ? -1 : 1;
-  const rail = box(xMax - xMin + 200, 24, 24, 0x8796a1);
+  const rail = box(xMax - xMin + 200, 24, 24, 0x4b565e);
   rail.position.set(middle.x, y + outside * 45, -20);
   scene.add(rail);
   const group = new THREE.Group();
-  const column = box(44, 44, zMax + 110, 0x5d6d79);
+  const column = box(44, 44, zMax + 110, 0x87929b);
   column.position.set(0, outside * 45, (zMax + 110) / 2 - 10);
-  const carriage = box(74, 60, 44, 0x2b3942);
+  const carriage = box(74, 60, 44, 0x59646c);
   carriage.position.y = outside * 40;
   group.add(column, carriage);
   group.position.y = y;
@@ -106,25 +109,42 @@ function tower(y, name) {
 const towers = [tower(0, "Left"), tower(span, "Right")];
 
 const wireMaterial = new THREE.MeshBasicMaterial({ color: COLD });
-const wire = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8), wireMaterial);
+const wire = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 8), wireMaterial, WIRE_PARTS);
+wire.frustumCulled = false;
 scene.add(wire);
 const reportedWire = new THREE.Line(
   new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(6, 3)),
-  new THREE.LineBasicMaterial({ color: 0x1769aa, depthTest: false }),
+  new THREE.LineBasicMaterial({ color: 0x2196f3, depthTest: false }),
 );
 reportedWire.frustumCulled = false;
 reportedWire.renderOrder = 1;
 scene.add(reportedWire);
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
-function placeWire([leftX, leftZ, rightX, rightZ]) {
-  const direction = new THREE.Vector3(rightX - leftX, span, rightZ - leftZ);
-  const length = direction.length();
-  wire.position.set((leftX + rightX) / 2, span / 2, (leftZ + rightZ) / 2);
-  wire.quaternion.setFromUnitVectors(Y_AXIS, direction.normalize());
+const matrix = new THREE.Matrix4();
+const turn = new THREE.Quaternion();
+const size = new THREE.Vector3();
+function placeWire([leftX, leftZ, rightX, rightZ], [bowX, bowZ]) {
+  const center = new THREE.Vector3((leftX + rightX) / 2, span / 2, (leftZ + rightZ) / 2);
+  // The lagging wire is drawn as a parabola, like the simulation assumes.
+  const at = (share) => {
+    const lag = 4 * share * (1 - share);
+    return new THREE.Vector3(
+      leftX + (rightX - leftX) * share - bowX * lag, span * share, leftZ + (rightZ - leftZ) * share - bowZ * lag,
+    );
+  };
   // Much thicker than the real 0.25 mm, or it would not be visible.
-  const radius = Math.max(1, camera.position.distanceTo(wire.position) / 1400);
-  wire.scale.set(radius, length, radius);
+  const radius = Math.max(0.6, camera.position.distanceTo(center) / 1400);
+  let from = at(0);
+  for (let i = 0; i < WIRE_PARTS; i += 1) {
+    const to = at((i + 1) / WIRE_PARTS);
+    const direction = to.clone().sub(from);
+    const length = direction.length();
+    turn.setFromUnitVectors(Y_AXIS, direction.normalize());
+    wire.setMatrixAt(i, matrix.compose(from.clone().add(to).multiplyScalar(0.5), turn, size.set(radius, length, radius)));
+    from = to;
+  }
+  wire.instanceMatrix.needsUpdate = true;
   towers[0].group.position.x = leftX;
   towers[0].carriage.position.z = leftZ;
   towers[1].group.position.x = rightX;
@@ -138,7 +158,7 @@ const cutIndex = new THREE.BufferAttribute(new Uint32Array(MAX_POINTS * 6), 1);
 cutGeometry.setAttribute("position", cutPositions);
 cutGeometry.setIndex(cutIndex);
 const cut = new THREE.Mesh(cutGeometry, new THREE.MeshBasicMaterial({
-  color: 0xe8834f, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false,
+  color: 0xff8a1f, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false,
 }));
 cut.frustumCulled = false;
 scene.add(cut);
@@ -173,8 +193,113 @@ function extendCut(points) {
   cutGeometry.setDrawRange(0, cutIndices);
 }
 
+// Foam: joined cross-sections, sent by the simulator whenever the wire has removed something
+const foam = new THREE.Group();
+scene.add(foam);
+const foamMaterial = new THREE.MeshLambertMaterial({ color: 0xa9b8c2, flatShading: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const freeMaterial = foamMaterial.clone();
+freeMaterial.color.setHex(0x66bb9a);
+const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1b2226 });
+let shownFoam = -1;
+let foamRequest = false;
+let foamWidth = 0;
+
+function solidGeometry({ y0, y1, a, b }) {
+  const positions = [];
+  const index = [];
+  const edges = [[], []];
+  const starts = [];
+  a.forEach((ring, r) => {
+    starts.push(positions.length / 3);
+    ring.forEach((point, i) => {
+      positions.push(point[0], y0, point[1], b[r][i][0], y1, b[r][i][1]);
+      const next = (i + 1) % ring.length;
+      edges[0].push(point[0], y0, point[1], ring[next][0], y0, ring[next][1]);
+      edges[1].push(b[r][i][0], y1, b[r][i][1], b[r][next][0], y1, b[r][next][1]);
+    });
+    const start = starts[r];
+    for (let i = 0; i < ring.length; i += 1) {
+      const p = start + 2 * i;
+      const q = start + 2 * ((i + 1) % ring.length);
+      index.push(p, q, p + 1, p + 1, q, q + 1);
+    }
+  });
+  // Ends use their own points, so that the shading keeps a sharp edge there.
+  for (const [rings, y] of [[a, y0], [b, y1]]) {
+    const base = positions.length / 3;
+    const flat = rings.map((ring) => ring.map(([x, z]) => new THREE.Vector2(x, z)));
+    for (const point of flat.flat()) positions.push(point.x, y, point.y);
+    for (const triangle of THREE.ShapeUtils.triangulateShape(flat[0], flat.slice(1))) index.push(...triangle.map((i) => base + i));
+  }
+  const body = new THREE.BufferGeometry();
+  body.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  body.setIndex(index);
+  body.computeVertexNormals();
+  const outlines = edges.map((points) => new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3)));
+  return [body, outlines];
+}
+
+function showCut(visible) {
+  $("show-cut").checked = visible;
+  cut.visible = visible;
+}
+
+function arrangePieces() {
+  for (const piece of foam.children) piece.position.y = $("pull-out").checked && piece.userData.free ? -foamWidth * 0.7 : 0;
+}
+
+async function showFoam() {
+  if (foamRequest) return;
+  foamRequest = true;
+  try {
+    const response = await fetch("api/foam");
+    if (!response.ok) throw new Error(response.statusText);
+    const data = await response.json();
+    shownFoam = data.changes;
+    foam.traverse((part) => part.geometry?.dispose());
+    foam.clear();
+    // The swept surface would cover the foam, so it starts hidden when a block appears.
+    if (!foamWidth && data.block) showCut(false);
+    if (foamWidth && !data.block) showCut(true);
+    foamWidth = data.block?.width ?? 0;
+    for (const { on_table: onTable, solids } of data.pieces) {
+      const group = new THREE.Group();
+      group.userData.free = !onTable;
+      const ends = [Math.min(...solids.map(({ y0 }) => y0)), Math.max(...solids.map(({ y1 }) => y1))];
+      solids.forEach((solid) => {
+        const [body, outlines] = solidGeometry(solid);
+        group.add(new THREE.Mesh(body, onTable ? foamMaterial : freeMaterial));
+        // Lines only on the two faces of the foam, not on the section in the middle.
+        if (solid.y0 === ends[0]) group.add(new THREE.LineSegments(outlines[0], edgeMaterial));
+        if (solid.y1 === ends[1]) group.add(new THREE.LineSegments(outlines[1], edgeMaterial));
+      });
+      foam.add(group);
+    }
+    arrangePieces();
+    showDeviations(data.deviations);
+  } catch {
+    shownFoam = -1;
+  } finally {
+    // At most about once per second while cutting.
+    setTimeout(() => { foamRequest = false; }, 800);
+  }
+}
+
+function showDeviations(deviations) {
+  $("result").hidden = !deviations;
+  $("deviations").replaceChildren();
+  for (const [face, values] of Object.entries(deviations ?? {})) {
+    const row = $("deviations").insertRow();
+    const heading = document.createElement("th");
+    heading.scope = "row";
+    heading.textContent = face[0].toUpperCase() + face.slice(1);
+    row.append(heading);
+    for (const key of ["too_large", "too_small", "mean"]) row.insertCell().textContent = values[key].toFixed(2);
+  }
+}
+
 // Path of the job at both holders
-const pathMaterial = new THREE.LineBasicMaterial({ color: 0x7b8a95 });
+const pathMaterial = new THREE.LineBasicMaterial({ color: 0x87929b });
 const paths = [0, span].map(() => {
   const line = new THREE.Line(new THREE.BufferGeometry(), pathMaterial);
   scene.add(line);
@@ -242,6 +367,31 @@ for (const factor of FACTORS) {
   button.addEventListener("click", () => send({ action: "time_factor", value: factor }));
   $("factors").append(button);
 }
+for (const [key, name] of Object.entries(geometry.materials)) document.querySelector("#foam select").add(new Option(name, key));
+async function changeFoam(method, body) {
+  $("error").textContent = "";
+  try {
+    const response = await fetch("api/foam", { method, body: body && JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+    if (!response.ok) throw new Error();
+  } catch {
+    $("error").textContent = "The foam could not be changed. Check the sizes and the connection.";
+  }
+}
+$("foam").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const block = { material: form.get("material") };
+  for (const key of ["x", "length", "width", "height"]) block[key] = Number(form.get(key));
+  changeFoam("PUT", block);
+});
+$("remove-foam").addEventListener("click", () => changeFoam("DELETE"));
+$("physics").addEventListener("click", () => send({ action: "kerf", value: null }));
+$("ideal").addEventListener("click", () => send({ action: "kerf", value: Number($("kerf").value) || 1 }));
+$("kerf").addEventListener("change", (event) => {
+  if (event.target.checkValidity() && event.target.value) send({ action: "kerf", value: Number(event.target.value) });
+});
+$("pull-out").addEventListener("change", arrangePieces);
+$("show-cut").addEventListener("change", (event) => showCut(event.target.checked));
 $("clear-trace").addEventListener("click", () => send({ action: "clear_trace" }));
 for (const input of document.querySelectorAll("[data-flag]")) {
   input.addEventListener("change", () => send({ action: input.dataset.flag, value: input.checked }));
@@ -284,6 +434,15 @@ function showStatus(s) {
   setText("heater", s.power ? `${s.power.toFixed(0)} W, ${s.voltage.toFixed(1)} V, ${s.current.toFixed(2)} A` : "Off");
   $("heater").classList.toggle("hot", s.power > 0);
   setText("job", s.job ? `${s.job.name}, line ${s.job.line} of ${s.job.lines}` : "None");
+  setText("temperature", `${s.wire_temperature} °C`);
+  setText("lag", `${Math.hypot(...s.bow).toFixed(2)} mm`);
+  setText("slots", s.slots.length ? `${s.slots.map((slot) => slot.toFixed(2)).join(", ")} mm` : "No foam");
+  $("pushed-cold").hidden = !s.pushed_cold;
+  $("physics").setAttribute("aria-pressed", String(s.kerf === null));
+  $("ideal").setAttribute("aria-pressed", String(s.kerf !== null));
+  $("physics-note").hidden = s.kerf !== null;
+  $("kerf-field").hidden = s.kerf === null;
+  if (s.kerf !== null && document.activeElement !== $("kerf")) $("kerf").value = s.kerf;
   setText("extension", s.wire_broken ? "Wire broken" : `${s.extension.toFixed(1)} of ${geometry.max_extension} mm`);
   const seconds = Math.floor(s.time);
   setText("time", `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`);
@@ -318,7 +477,7 @@ function connect() {
   const address = new URL("ws", location.href);
   address.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(address);
-  socket.addEventListener("open", () => { $("offline").hidden = true; traceId = -1; shownJob = -1; });
+  socket.addEventListener("open", () => { $("offline").hidden = true; traceId = -1; shownJob = -1; shownFoam = -1; });
   socket.addEventListener("close", () => { $("offline").hidden = false; setTimeout(connect, 1000); });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
@@ -328,6 +487,7 @@ function connect() {
     if (first) setView("overview");
     if (message.trace_id !== traceId || message.trace_from === 0) { resetCut(); traceId = message.trace_id; }
     extendCut(message.trace);
+    if (message.foam_changes !== shownFoam) showFoam();
     if (message.job_id !== shownJob) showJobPath(message.job_id);
     showStatus(message);
   });
@@ -337,9 +497,10 @@ connect();
 renderer.setAnimationLoop(() => {
   controls.update();
   if (latest) {
-    placeWire(latest.true);
+    placeWire(latest.true, latest.bow);
     wire.visible = !latest.wire_broken;
-    wireMaterial.color.setHex(latest.power > 0 ? HOT : COLD);
+    const glow = THREE.MathUtils.clamp((latest.wire_temperature - GLOW_FROM) / (GLOW_FULL - GLOW_FROM), 0, 1);
+    wireMaterial.color.lerpColors(COLD, HOT, glow);
     const [leftX, leftZ, rightX, rightZ] = latest.reported;
     const position = reportedWire.geometry.attributes.position;
     position.setXYZ(0, leftX, 0, leftZ);

@@ -9,6 +9,7 @@ import time
 from collections.abc import AsyncIterator
 
 from heatcut.simulator.controller import Controller
+from heatcut.simulator.cutting import DEFAULT_MATERIAL, FoamBlock, Target
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,17 @@ class SimulatorServer:
         self.link_blocked = blocked
         if blocked:
             self._drop_client()
+
+    def place_foam(
+        self,
+        block: FoamBlock | None,
+        material: str = DEFAULT_MATERIAL,
+        target: Target | None = None,
+    ) -> None:
+        """What a person does before a cut: clear the table, new foam, new wire if needed."""
+        self.controller.cutting.place(block, material, target)
+        self.controller.mechanics.renew_overstretched_wire()
+        self.clear_trace()
 
     def clear_trace(self) -> None:
         self.trace = []

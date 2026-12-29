@@ -81,7 +81,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
       </div>
       {ending ? (
         <div className="pad stack" style={{ paddingTop: 0, gap: 10 }}>
-          <p>A cancelled cut cannot be continued. The wire stays in the foam and goes cold.</p>
+          <p>A cancelled cut cannot be continued. The wire stays in the foam and goes cold. A cold wire can tear when it is moved, so heat it first.</p>
           <div className="g2">
             <button className="btn" onClick={() => setEnding(false)}>Keep cutting</button>
             <button className="btn er" onClick={() => run(() => post('/cancel'))}>Cancel cut</button>
@@ -131,7 +131,7 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
         <span className={good ? 'ok' : 'er'}><Icon path={good ? mdiCheckCircleOutline : mdiAlertOutline} /></span>
         <span>
           {good ? `${name} finished after ${clock(cut.cutting_time)} of cutting`
-            : `${name} ${cut.result === 'cancelled' ? 'was cancelled' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, move it out by hand.`}
+            : `${name} ${cut.result === 'cancelled' ? 'was cancelled' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, heat it and move it out by hand.`}
         </span>
       </div>
       <div className="g2">

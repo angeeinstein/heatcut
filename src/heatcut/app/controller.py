@@ -108,6 +108,7 @@ class MachineController:
         *,
         locked: Callable[[], str | None] = lambda: None,
         job_ended: Callable[[ActiveJob, Result], None] = lambda job, result: None,
+        before_job: Callable[[Job, str | None], Awaitable[None]] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`connect` returns a connected backend; it is called again after every loss.
@@ -128,6 +129,7 @@ class MachineController:
         self._connect = connect
         self._locked = locked
         self._job_ended = job_ended
+        self._before_job = before_job
         self._action_task: asyncio.Task[None] | None = None
         self._connected_backend: MachineBackend | None = None
         self._switch = asyncio.Event()
@@ -505,6 +507,8 @@ class MachineController:
             if reason := blocked_approach(job, status.position):
                 raise CommandRejected(reason)
             stops = self._stop_count
+            if self._before_job:
+                await self._before_job(job, project)
             await self._backend.load(build_program(job, self.config))
             if self._stop_count != stops:
                 raise CommandRejected("The start was cancelled.")

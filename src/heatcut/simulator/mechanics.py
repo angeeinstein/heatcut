@@ -22,6 +22,8 @@ class Mechanics:
         self._settings = settings
         self._rng = random.Random(settings.seed)
         self.wire_broken = False
+        self.overstretched = False
+        """The wire broke because it was pulled too long."""
         self.stuck_switches: dict[Axis, bool] = {}
         """Switches that always report the given value."""
         self._true: dict[Axis, float] = {}
@@ -33,6 +35,7 @@ class Mechanics:
             for axis in axes:
                 self._true[axis] = middle + self._rng.uniform(-gap / 2, gap / 2)
         self._commanded = dict.fromkeys(Axis, 0.0)
+        self._bow_extension = 0.0
         self._trip_points: dict[Axis, float] = {}
         self.sample_switches()
 
@@ -42,20 +45,34 @@ class Mechanics:
 
     @property
     def wire_extension(self) -> float:
-        return wire_extension(self._config.wire.span.value, self.position)
+        """Extra length in mm for the distance between the towers and the bow of the wire."""
+        return wire_extension(self._config.wire.span.value, self.position) + self._bow_extension
+
+    def set_bow_extension(self, extension: float) -> None:
+        self._bow_extension = extension
+        self._check_wire_length()
 
     def zero(self, axis: Axis, commanded: float) -> None:
         """The controller redefines its position. Nothing moves."""
         self._commanded[axis] = commanded
+
+    def renew_overstretched_wire(self) -> None:
+        """A wire broken on purpose stays broken, so that the fault can be tried out."""
+        if self.overstretched:
+            self.wire_broken = self.overstretched = False
+            self._bow_extension = 0.0
 
     def follow(self, commanded: Mapping[Axis, float]) -> None:
         """Motors follow the controller. Steps against an end stop are lost."""
         for axis, value in commanded.items():
             self._shift(axis, value - self._commanded[axis])
             self._commanded[axis] = value
+        self._check_wire_length()
+
+    def _check_wire_length(self) -> None:
         limit = self._config.wire.max_extension.value * self._settings.wire_break_factor
         if self.wire_extension > limit:
-            self.wire_broken = True
+            self.wire_broken = self.overstretched = True
 
     def lose_steps(self, axis: Axis, distance: float) -> None:
         self._shift(axis, distance)

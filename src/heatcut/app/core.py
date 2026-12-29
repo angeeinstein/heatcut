@@ -19,6 +19,7 @@ from heatcut.app.updates import Updater
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
 from heatcut.config import MachineConfig, iter_params, with_values
+from heatcut.jobs import Job
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,11 @@ class Core:
         self.simulator = simulator
         self.updater = Updater(data_folder, update_status_file)
         self.controller = MachineController(
-            self._connect, self.config, locked=self._locked, job_ended=self._job_ended
+            self._connect,
+            self.config,
+            locked=self._locked,
+            job_ended=self._job_ended,
+            before_job=self._place_foam,
         )
 
     async def run(self) -> None:
@@ -67,13 +72,11 @@ class Core:
         self.revision += 1
 
     def _job_ended(self, active: ActiveJob, result: Result) -> None:
-        projects = {project.id: project for project in self.library.library.projects}
-        materials = {material.id: material.name for material in self.library.library.materials}
-        project = projects.get(active.project or "")
+        known = any(p.id == active.project for p in self.library.library.projects)
         self.library.add_cut(
             CutRecord(
-                project=project.id if project else None,
-                material=materials.get((project.material if project else None) or "", ""),
+                project=active.project if known else None,
+                material=self._material_name(active.project),
                 spec=active.job.spec,
                 target=self.settings.current.connection.target,
                 started=active.started,
@@ -81,6 +84,23 @@ class Core:
                 result=result,
                 fraction=active.fraction,
             )
+        )
+
+    def _material_name(self, project_id: str | None) -> str:
+        """Name of the material of a project, or an empty text."""
+        library = self.library.library
+        project = next((p for p in library.projects if p.id == project_id), None)
+        return next((m.name for m in library.materials if project and m.id == project.material), "")
+
+    async def _place_foam(self, job: Job, project: str | None) -> None:
+        if self.settings.current.connection.target != "simulator":
+            return
+        await self.simulator.place_foam(
+            {
+                **job.spec.block.model_dump(),
+                "material": self._material_name(project).lower(),
+                "target": {"left": job.left_face[1:-1], "right": job.right_face[1:-1]},
+            }
         )
 
     # Machine values

@@ -123,3 +123,20 @@ changed by this.
 
 From 50 to 150 % with the real-time overrides of grblHAL, never above what the axes and the
 heater allow. HeatCut repeats the change until the controller reports it. Every cut starts at 100 %.
+## 2026-12-29: Foam is followed on three cross-sections
+
+The simulator keeps exact outlines on the left face, in the middle and on the right face of the
+block and joins them for display. A hot wire is almost straight, so three sections describe what
+it cuts, and outlines are far more accurate than a volume of small cubes at this size.
+
+## 2026-12-29: Ideal cutting and wire physics are two modes
+
+Ideal cutting (straight wire, fixed slot width) checks geometry, for example the slicer. The
+physics mode shows what heat and lag may do to a cut. It is an energy balance with textbook
+values; WIRE_PHYSICS.md explains it, and nothing in it is calibrated yet.
+
+## 2026-12-29: HeatCut may put foam on the simulated table, but not look at it
+
+`PUT /api/foam` on the simulator's page port plays the person who places the block. HeatCut must
+not read anything back, because a real machine cannot report it. New foam also replaces a wire
+that broke from being pulled too long.

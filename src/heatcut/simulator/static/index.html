@@ -15,11 +15,14 @@
     <button type="button" data-view="overview">Overview</button>
     <button type="button" data-view="side">Side</button>
     <button type="button" data-view="wire">At the wire</button>
+    <label><input type="checkbox" id="pull-out">Pull cut pieces out</label>
+    <label><input type="checkbox" id="show-cut" checked>Show cut surface</label>
   </div>
   <ul class="legend">
     <li><i class="swatch wire"></i>Wire, real position</li>
     <li><i class="swatch reported"></i>Wire, where the controller believes it is</li>
     <li><i class="swatch cut"></i>Cut surface</li>
+    <li><i class="swatch piece"></i>Piece cut free</li>
     <li><i class="swatch planned"></i>Job path</li>
   </ul>
   <p id="offline" hidden>No connection to the simulator. Trying again.</p>
@@ -36,9 +39,42 @@
       <div><dt>HeatCut</dt><dd id="client"></dd></div>
       <div><dt>Heater</dt><dd id="heater"></dd></div>
       <div><dt>Job</dt><dd id="job"></dd></div>
+      <div><dt>Wire temperature</dt><dd id="temperature"></dd></div>
+      <div><dt>Wire lags behind</dt><dd id="lag"></dd></div>
+      <div><dt>Slot left, middle, right</dt><dd id="slots"></dd></div>
       <div><dt>Extra wire length</dt><dd id="extension"></dd></div>
       <div><dt>Machine time</dt><dd id="time"></dd></div>
     </dl>
+  </section>
+
+  <section>
+    <h2>Foam</h2>
+    <p id="pushed-cold" class="warning" hidden>The wire was pushed into the foam without being hot enough.</p>
+    <form id="foam">
+      <div class="fields">
+        <label>Starts at x, mm <input name="x" type="number" step="any" value="100" required></label>
+        <label>Length along x, mm <input name="length" type="number" min="1" step="any" value="300" required></label>
+        <label>Width along the wire, mm <input name="width" type="number" min="1" step="any" value="600" required></label>
+        <label>Height, mm <input name="height" type="number" min="1" step="any" value="100" required></label>
+        <label>Material <select name="material"></select></label>
+      </div>
+      <button type="submit" class="primary">Place new block</button>
+      <button type="button" id="remove-foam">Clear table</button>
+    </form>
+    <h3>How the wire cuts</h3>
+    <div class="segments" role="group" aria-label="How the wire cuts">
+      <button type="button" id="physics">Wire physics</button>
+      <button type="button" id="ideal">Ideal wire</button>
+    </div>
+    <p class="note" id="physics-note">Estimated from general material values. Not yet adjusted to real test cuts.</p>
+    <label class="field" id="kerf-field">Slot width, mm <input id="kerf" type="number" min="0.1" max="50" step="0.1" value="1"></label>
+    <div id="result" hidden>
+      <h3>Compared with the wanted shape, in mm</h3>
+      <table>
+        <thead><tr><th scope="col">Section</th><th scope="col">Too large</th><th scope="col">Too small</th><th scope="col">Average</th></tr></thead>
+        <tbody id="deviations"></tbody>
+      </table>
+    </div>
   </section>
 
   <section>
