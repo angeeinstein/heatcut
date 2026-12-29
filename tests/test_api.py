@@ -1,9 +1,12 @@
+import asyncio
+import contextlib
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -34,9 +37,13 @@ asyncio.run(main())
 
 
 @pytest.fixture
-def core(machine: MachineConfig, tmp_path: Path, unused_tcp_port: int) -> Core:
+def core(
+    machine: MachineConfig, tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> Core:
     simulator = SimulatorProcess(
-        port=unused_tcp_port, command=(sys.executable, "-c", FAKE, str(Path(__file__).parent))
+        port=unused_tcp_port_factory(),
+        view_port=unused_tcp_port_factory(),
+        command=(sys.executable, "-c", FAKE, str(Path(__file__).parent)),
     )
     return Core(machine, tmp_path / "data", simulator, tmp_path / "status.json")
 
@@ -164,3 +171,27 @@ def test_machine_values_are_checked_saved_and_given_to_the_simulator(
     assert again.config.wire.max_extension.value == 30
     assert client.delete("/api/machine").status_code == 204
     assert core.config == machine
+
+
+async def test_foam_is_put_on_the_simulated_table(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    simulator = SimulatorProcess(
+        port=unused_tcp_port_factory(), view_port=unused_tcp_port_factory()
+    )
+    foam = {"x": 300, "length": 200, "height": 80, "width": 600, "material": "eps"}
+    await simulator.place_foam(foam)  # not running: must not raise
+    await simulator.start()
+    try:
+        for _ in range(100):
+            await simulator.place_foam(foam)
+            with contextlib.suppress(httpx.TransportError):
+                async with httpx.AsyncClient(trust_env=False) as http:
+                    url = f"http://127.0.0.1:{simulator.view_port}/api/foam"
+                    shown = (await http.get(url)).json()
+                if shown.get("block"):
+                    break
+            await asyncio.sleep(0.1)
+        assert shown["block"]["length"] == 200
+    finally:
+        await simulator.stop()

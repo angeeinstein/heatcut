@@ -128,7 +128,9 @@ function receive(live: StateMessage): void {
   }
   const lastSeen = before?.events.at(-1)?.id;
   const news = before ? live.events.filter((e) => e.level !== 'info' && e.id > (lastSeen ?? -1)) : [];
-  if (news.length) showError(news.at(-1)!.text);
+  // The banner already shows these two states.
+  const banner = ['alarm', 'emergency_stop'].includes(live.machine?.state ?? '');
+  if (news.length && !banner) showError(news.at(-1)!.text);
   const now = Date.now() / 1000;
   set((s) => ({
     live,

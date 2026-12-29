@@ -39,3 +39,28 @@ here. A test keeps both in step.
   wire can be detected, and must switch off without the PC.
 - Type and wiring of the existing limit switches.
 - Whether there will be a screen at the machine.
+
+## Foam and wire physics
+
+Values in `src/heatcut/config/materials.toml`. None is calibrated; see
+[WIRE_PHYSICS.md](WIRE_PHYSICS.md) for the test cuts that would settle most of them.
+
+Wire:
+
+- `wire.air_loss`: 0.0001 W/(mm K). Test cuts at several speeds and powers.
+- `wire.heat_capacity`: 0.000185 J/(mm K). Final wire.
+- `wire.tension`: 10 N. Measure the spring.
+
+XPS:
+
+- `materials.xps.melt_energy`: 0.0069 J/mm³. Test cuts.
+- `materials.xps.melt_temperature`: 160 °C. Compare with the measured wire temperature.
+- `materials.xps.gap_conductance`: 0.0002 W/K. Test cuts at low speed.
+- `materials.xps.drag`: 0.0001 N/mm. Measure how far the wire lags in a fast cut.
+
+EPS:
+
+- `materials.eps.melt_energy`: 0.0042 J/mm³. Test cuts.
+- `materials.eps.melt_temperature`: 160 °C. Compare with the measured wire temperature.
+- `materials.eps.gap_conductance`: 0.0002 W/K. Test cuts at low speed.
+- `materials.eps.drag`: 0.0001 N/mm. Measure how far the wire lags in a fast cut.

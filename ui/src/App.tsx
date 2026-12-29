@@ -32,7 +32,7 @@ export function App() {
   const power = live?.machine?.heater.commanded_power ?? 0;
 
   return (
-    <div className="hc">
+    <div className="hc" data-state={live?.machine?.state}>
       <header className="top">
         <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
           <path d="M4 3v20M22 3v20" stroke="currentColor" strokeWidth="3.4" />

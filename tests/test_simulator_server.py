@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi.testclient import TestClient
 
+from heatcut.axes import AxisPosition
 from heatcut.simulator.controller import Controller
 from heatcut.simulator.server import SimulatorServer
 from heatcut.simulator.view import create_app
@@ -84,3 +85,46 @@ def test_view() -> None:
             assert message["stuck"]["left_x"] is True
             assert message["time_factor"] == 20
             assert message["alarm"] == 10
+
+
+def test_foam_over_the_view() -> None:
+    server = SimulatorServer(Controller())
+    block = {"x": 100, "length": 200, "height": 100, "width": 600}
+    outline = [[150, 20], [250, 20], [250, 80], [150, 80]]
+    with TestClient(create_app(server)) as client:
+        assert client.get("/api/foam").json()["block"] is None
+        assert client.put("/api/foam", json={**block, "height": -1}).status_code == 422
+        target = {"left": outline, "right": outline}
+        body = {**block, "material": "unknown", "target": target}
+        assert client.put("/api/foam", json=body).status_code == 204
+        [piece] = client.get("/api/foam").json()["pieces"]
+        assert piece["on_table"]
+        assert len(piece["solids"]) == 2
+
+        cutting = server.controller.cutting
+        cutting.kerf = 1.0
+        path = [(85, 50), (150, 50), (150, 80), (250, 80), (250, 20), (150, 20), (150, 50)]
+        for x, z in path:
+            cutting.advance(1, AxisPosition.square(x, z), 0 if x == 85 else 33, False)
+        foam = client.get("/api/foam").json()
+        assert [piece["on_table"] for piece in foam["pieces"]] == [True, False]
+        assert foam["deviations"]["left"]["too_large"] == 0
+        for piece in foam["pieces"]:
+            for solid in piece["solids"]:
+                assert [len(ring) for ring in solid["a"]] == [len(ring) for ring in solid["b"]]
+
+        assert client.delete("/api/foam").status_code == 204
+        assert client.get("/api/foam").json()["pieces"] == []
+
+
+def test_new_foam_comes_with_a_new_wire_only_if_it_was_overstretched() -> None:
+    server = SimulatorServer(Controller())
+    mechanics = server.controller.mechanics
+    mechanics.wire_broken = True
+    server.place_foam(None)
+    assert mechanics.wire_broken
+    mechanics.wire_broken = False
+    mechanics.set_bow_extension(100)
+    assert mechanics.wire_broken
+    server.place_foam(None)
+    assert not mechanics.wire_broken

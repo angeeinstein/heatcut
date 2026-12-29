@@ -98,3 +98,45 @@ machine (kiosk) and network setup.
 HeatCut has no root rights. It only creates a request file; a systemd path unit then runs the
 update as root in a service of its own, which survives the restart of HeatCut. This replaces the
 root agent of the other projects, because updating is the only thing HeatCut needs root for.
+
+## 2026-12-29: The interface follows Mainsail
+
+Owner's decision, after two other drafts: dark by default, a dashboard for control, a place for
+settings, and an advanced page for G-code and fine moves. Normal use needs no G-code. This
+replaces the look taken from windtunnel-controller; the technical stack stays the same.
+
+## 2026-12-29: Typed G-code becomes checked moves
+
+The console and the quick actions accept G0, G1, G4, G28, G90, G91, M3 and M5. HeatCut turns each
+line into the same commands as the buttons, so travel, wire stretch and heater limits always
+apply. A typed move that breaks a limit is refused, not shortened, because a different end point
+than the typed one would surprise. F is in mm per minute of the faster tower.
+
+## 2026-12-29: Machine values changed in the interface are kept apart from the defaults
+
+Only the differences to `machine.toml` are saved, in `machine-values.json` in the data directory,
+so an update can still improve the other defaults. The simulator reads the same file. Saving
+connects again, so the machine must be homed. The motor settings inside a real controller are not
+changed by this.
+
+## 2026-12-29: Speed and power of a running cut can be changed by half
+
+From 50 to 150 % with the real-time overrides of grblHAL, never above what the axes and the
+heater allow. HeatCut repeats the change until the controller reports it. Every cut starts at 100 %.
+## 2026-12-29: Foam is followed on three cross-sections
+
+The simulator keeps exact outlines on the left face, in the middle and on the right face of the
+block and joins them for display. A hot wire is almost straight, so three sections describe what
+it cuts, and outlines are far more accurate than a volume of small cubes at this size.
+
+## 2026-12-29: Ideal cutting and wire physics are two modes
+
+Ideal cutting (straight wire, fixed slot width) checks geometry, for example the slicer. The
+physics mode shows what heat and lag may do to a cut. It is an energy balance with textbook
+values; WIRE_PHYSICS.md explains it, and nothing in it is calibrated yet.
+
+## 2026-12-29: HeatCut may put foam on the simulated table, but not look at it
+
+`PUT /api/foam` on the simulator's page port plays the person who places the block. HeatCut must
+not read anything back, because a real machine cannot report it. New foam also replaces a wire
+that broke from being pulled too long.

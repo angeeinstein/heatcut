@@ -8,7 +8,7 @@ body{background:var(--bg)}
 .hc h1,.hc h2,.hc p,.hc ul{margin:0;padding:0}
 .hc p.pad{padding:12px}
 .hc h1{font-size:20px;font-weight:400}
-.hc h2{font-size:16px;font-weight:400}
+.hc h2{font-size:16px;font-weight:400;white-space:nowrap}
 .hc :focus-visible{outline:2px solid var(--ac);outline-offset:1px}
 .i{width:20px;height:20px;fill:currentColor;flex:none;display:block}
 .n{font-variant-numeric:tabular-nums}
@@ -137,3 +137,5 @@ textarea.box{width:100%;min-height:130px;resize:vertical;border:1px solid var(--
 .hc a{color:inherit;text-decoration:none}
 .dragging{cursor:grabbing}
 @media(max-width:900px){.view3d{height:300px}}
+.hc .fd input:focus-visible,.hc .fd select:focus-visible{outline:0}
+@media(max-width:900px){.tbl td{white-space:nowrap}}

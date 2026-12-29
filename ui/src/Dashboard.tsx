@@ -6,7 +6,7 @@ import type { MachineState, Progress } from './api';
 import { post } from './api';
 import { CutDialog, type Cut } from './CutDialog';
 import { JOB_STATES, MachinePanel, MovePanel, WirePanel, useHeater, useIdle } from './machine';
-import { Icon, Panel, Seg, Thumbnail, clock, describe } from './parts';
+import { Icon, Panel, Seg, Thumbnail, clock, describe, timeOfDay } from './parts';
 import { go, run, useStore } from './store';
 
 const STATES: Record<MachineState, string> = {
@@ -48,7 +48,7 @@ function Status() {
           <circle cx="13" cy="13" r="10" fill="none" strokeWidth="4" style={{ stroke: 'var(--b)' }} />
           <circle cx="13" cy="13" r="10" fill="none" strokeWidth="4" strokeDasharray={`${part * ring} ${ring}`} transform="rotate(-90 13 13)" style={{ stroke: 'var(--ac)' }} />
         </svg>
-        <h2 role="status" data-state={machine?.state} className="name">{text}{progress && `, ${Math.floor(part * 100)} %`}</h2>
+        <h2 role="status" className="name">{text}{progress && `, ${Math.floor(part * 100)} %`}</h2>
         {moving && !cutting && <button className="btn" onClick={() => run(() => post('/cancel'))}>Stop</button>}
       </header>
       {cutting ? <Running progress={progress} state={machine.state} />
@@ -81,7 +81,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
       </div>
       {ending ? (
         <div className="pad stack" style={{ paddingTop: 0, gap: 10 }}>
-          <p>A cancelled cut cannot be continued. The wire stays in the foam and goes cold.</p>
+          <p>A cancelled cut cannot be continued. The wire stays in the foam and goes cold. A cold wire can tear when it is moved, so heat it first.</p>
           <div className="g2">
             <button className="btn" onClick={() => setEnding(false)}>Keep cutting</button>
             <button className="btn er" onClick={() => run(() => post('/cancel'))}>Cancel cut</button>
@@ -104,7 +104,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
 function Numbers({ progress }: { progress: Progress | null }) {
   const heater = useHeater();
   const speed = useStore((s) => s.job?.spec.speed);
-  const doneAt = progress && new Date(Date.now() + progress.remaining * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const doneAt = progress && timeOfDay(new Date(Date.now() + progress.remaining * 1000));
   const numbers = [
     ['Speed', progress && speed ? `${((speed * progress.speed_percent) / 100).toFixed(1)} mm/s` : '–'],
     ['Power', heater.power], ['Voltage', heater.voltage], ['Current', heater.current],
@@ -131,7 +131,7 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
         <span className={good ? 'ok' : 'er'}><Icon path={good ? mdiCheckCircleOutline : mdiAlertOutline} /></span>
         <span>
           {good ? `${name} finished after ${clock(cut.cutting_time)} of cutting`
-            : `${name} ${cut.result === 'cancelled' ? 'was cancelled' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, move it out by hand.`}
+            : `${name} ${cut.result === 'cancelled' ? 'was cancelled' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, heat it and move it out by hand.`}
         </span>
       </div>
       <div className="g2">
