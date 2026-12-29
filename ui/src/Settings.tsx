@@ -128,7 +128,7 @@ function UsbPort({ value, onChange }: { value: string; onChange: (device: string
       <span style={{ flex: 1, minWidth: 180 }}>USB device<br /><span className="mut small">{about}</span></span>
       <label className="fd">
         <select aria-label="USB device" value={value} onChange={(e) => onChange(e.target.value)}>
-          <option value="">The only one there is</option>
+          <option value="">Automatic</option>
           {devices.map((d) => <option key={d.id} value={d.id}>{d.name} ({d.path.replace('/dev/', '')})</option>)}
           {value && !devices.some((d) => d.id === value) && <option value={value}>Not plugged in: {value.split('/').pop()}</option>}
         </select>

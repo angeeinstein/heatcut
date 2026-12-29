@@ -215,3 +215,17 @@ def test_names_that_last_are_preferred(tmp_path: Path, monkeypatch: pytest.Monke
     assert [(d.path, d.id, d.name) for d in found] == [
         (str(device), str(tmp_path / "by-id" / "usb-ST_Board"), "Board")
     ]
+
+
+async def test_port_is_free_again_after_a_board_hung(
+    machine: MachineConfig, backend: GrblHalBackend, fake: FakeController
+) -> None:
+    await backend.connect()
+    fake.silent = True
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await backend.disconnect()
+    fake.silent = False
+    again = GrblHalBackend(machine, UsbLink())
+    await again.connect()
+    await again.disconnect()

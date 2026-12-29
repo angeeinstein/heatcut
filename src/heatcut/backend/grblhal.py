@@ -165,10 +165,12 @@ class GrblHalBackend(MachineBackend):
         await asyncio.sleep(SETTLE_S)
 
     async def disconnect(self) -> None:
-        if self._lost is None:
-            with contextlib.suppress(CommandRejected, ConnectionLost):
-                await self.set_heater_power(0)
-        await self._close()
+        try:
+            if self._lost is None:
+                with contextlib.suppress(CommandRejected, ConnectionLost):
+                    await self.set_heater_power(0)
+        finally:  # also when a board that hangs takes too long, or its USB port stays in use
+            await self._close()
 
     async def _close(self) -> None:
         self._fail("Not connected.")
