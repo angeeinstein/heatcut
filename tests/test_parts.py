@@ -133,6 +133,54 @@ def test_block_keeps_its_height_and_parts_can_stay(machine: MachineConfig, tmp_p
     assert np.allclose(after.foam_target[0].left, before.foam_target[0].left, atol=0.5)
 
 
+@pytest.mark.parametrize("bow", [0, 5])
+def test_wire_gets_from_a_tapered_part_to_letters_beside_it(
+    bow: float, machine: MachineConfig, tmp_path: Path
+) -> None:
+    """On the left the wing reaches under the letter, on the right it is far away."""
+    wing = {
+        "kind": "wing_panel",
+        "left_airfoil": {"kind": "naca", "code": "4415"},
+        "left_chord": 220,
+        "right_chord": 80,
+        "span": 600,
+        "twist": -4,
+    }
+    text = {"kind": "text", "text": "A\nR", "font": "lora", "height": 40}
+    asked = request(
+        wing,
+        text,
+        corner_bow=bow,
+        block={"x": 800, "length": 400, "height": 50, "width": 600},
+        placement={"x": -83.2, "z": -2, "mirror": True},
+    )
+    place = Placement(x=74.8, z=0, turn=90, flip=True)
+    asked = asked.model_copy(
+        update={"others": (asked.others[0].model_copy(update={"placement": place}),)}
+    )
+    result = slice_part(asked, machine, tmp_path)
+    assert result.ok, result.checks
+    assert result.expected_deviation is not None and result.expected_deviation < 0.5
+
+
+def test_copies_can_be_added_until_the_table_is_full(
+    machine: MachineConfig, tmp_path: Path
+) -> None:
+    """In the lowest possible block, where the height for a new part lies between two cells."""
+    wing = {**WING, "left_airfoil": {"kind": "naca", "code": "0012"}, "span": 600}
+    asked = request(wing, corner_bow=5)
+    block = slice_part(asked, machine, tmp_path).smallest_block
+    asked = asked.model_copy(update={"block": block})
+    for number in range(1, 9):
+        more = asked.model_copy(update={"others": (*asked.others, asked.parts[-1])})
+        asked = arranged(more, machine, tmp_path, parts=(number,), may_turn=False)
+        assert asked.block
+        if number in (2, 5, 8):
+            result = slice_part(asked, machine, tmp_path)
+            assert result.ok, (number, result.checks)
+    assert asked.block and asked.block.height > block.height  # a second layer
+
+
 def test_block_fits_around_parts_as_they_lie(machine: MachineConfig, tmp_path: Path) -> None:
     block = {"x": 200, "length": 900, "height": 300, "width": 500}
     asked = request(WING, BOX, block=block, placement={"x": -50, "z": 20})
