@@ -160,6 +160,7 @@ textarea.box{width:100%;min-height:130px;resize:vertical;border:1px solid var(--
 @media(max-width:900px){.view3d,.view3d.low{height:clamp(240px,42dvh,560px)}
 .prep>:nth-child(2){order:-2}
 .prep>:nth-child(3){order:-1}
+.prep.guided>:first-child{order:-3}
 .view3d.tall,.view3d.tall.less,.view3d.tall.end,.view3d.tall.code-view,.main:has(>.banner) .view3d.tall{height:clamp(240px,48dvh,640px)}}
 .hc .fd input:focus-visible,.hc .fd select:focus-visible{outline:0}
 @media(max-width:900px){.tbl td{white-space:nowrap}

@@ -11,7 +11,7 @@ import { Checks, CutBar, Preview, type View } from './Prepare';
 import { go, run, useStore, watchFoam } from './store';
 
 const specOf = (shape: FoamTest, block: Block): JobSpec => ({
-  name: `Test cut ${shape.name}`.slice(0, 80), shape, panel: 0, block, placement: { x: 0, z: 0 },
+  name: `${shape.name} test`.slice(0, 80), shape, panel: 0, block, placement: { x: 0, z: 0 },
   cutting: { speed: shape.strips[0]!.speed, power: shape.strips[0]!.power, kerf: 0 },
 });
 
@@ -148,7 +148,7 @@ export function FoamTestEditor({ project, test }: { project: Project; test: Foam
   }, [spec, revision]);
 
   return (
-    <div className="prep">
+    <div className="prep guided">
       <div className="stack">
         <section className="panel" aria-label="Test cut">
           <header className="ph"><Icon path={mdiTestTube} /><h2 className="name">Test cut {shape.name}</h2></header>

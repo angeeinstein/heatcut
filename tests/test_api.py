@@ -371,3 +371,52 @@ def test_drawing_becomes_outlines_and_is_not_kept(client: TestClient, tmp_path: 
     assert found["shape"]["source"] == "plate.svg"
     assert not list(tmp_path.rglob("*.svg"))
     assert client.post("/api/drawing?name=plate.pdf", content=svg).status_code == 422
+
+
+def test_foam_test_and_material_settings(client: TestClient) -> None:
+    [xps] = client.get("/api/library").json()["materials"]
+    assert xps["careful"]["speed"] < xps["speed"] < xps["fast"]["speed"]
+
+    assert "xps" in client.get("/api/foam-test").json()
+    block = {"x": 300, "length": 200, "height": 100, "width": 600}
+    question = {"name": "Blue foam", "like": "xps", "block": block}
+    test = client.post("/api/foam-test", json=question).json()
+    first = test["strips"][0]
+    spec = {
+        "name": "Blue foam test",
+        "shape": test,
+        "block": block,
+        "cutting": {"speed": first["speed"], "power": first["power"], "kerf": 0},
+    }
+    preview = client.post("/api/job/preview", json=spec).json()
+    assert all(check["level"] == "ok" for check in preview["checks"])
+    project = {"id": "t1", "spec": spec, "material": None}
+    assert client.put("/api/projects", json=project).status_code == 204
+    # Only alone in a block.
+    other = {"shape": test, "name": "", "panel": 0, "placement": {"x": 0, "z": 0}}
+    assert client.post("/api/job/preview", json={**spec, "others": [other]}).status_code == 422
+    small = {**question, "block": {**block, "height": 15}}
+    assert "too thin" in client.post("/api/foam-test", json=small).json()["detail"]
+
+    strips = [{"thickness": t, "clean": True} for t in (9.2, 9.4) * 3]
+    answer = {"test": test, "width": 600, "strips": strips, "slit": {"side": 60, "middle": 58}}
+    found = client.post("/api/foam-test/result", json=answer).json()
+    assert found["lag_known"] and found["normal"]["lag"] > 0
+
+    photo = "data:image/jpeg;base64,/9j/4AAQ"
+    material = {**found["normal"], "id": "blue", "name": "Blue foam", "photo": photo}
+    assert client.put("/api/materials", json=material).status_code == 204
+    saved = client.get("/api/library").json()["materials"][-1]
+    assert saved["photo"] == photo and saved["careful"] and saved["fast"]
+    bad = {**material, "photo": "data:image/svg+xml;base64,AAAA"}
+    assert client.put("/api/materials", json=bad).status_code == 422
+
+
+def test_materials_from_before_get_all_settings(
+    machine: MachineConfig, tmp_path: Path, core: Core
+) -> None:
+    old = {"id": "eps", "name": "EPS", "speed": 3, "power": 30, "kerf": 0.8, "note": ""}
+    (tmp_path / "library.json").write_text(json.dumps({"materials": [old]}))
+    [eps] = Core(machine, tmp_path, core.simulator).library.library.materials
+    assert (eps.speed, eps.kerf, eps.lag) == (3, 0.8, 0)
+    assert eps.careful and eps.fast and eps.careful.speed < 3 < eps.fast.speed
