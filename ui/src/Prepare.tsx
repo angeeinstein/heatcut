@@ -12,6 +12,7 @@ import { DEFAULT_SHAPES, NewButtons, cuttingOf } from './Projects';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
+import { EntryPanel, EntryView, type EntryProps, type Way } from './WireEntry';
 
 const LAST = 'heatcut.project';
 
@@ -30,7 +31,7 @@ export function Prepare({ id }: { id: string }) {
   );
 }
 
-type View = 'shape' | 'cut' | 'code';
+type View = 'shape' | 'entry' | 'cut' | 'code';
 
 function Editor({ project }: { project: Project }) {
   const [spec, setSpec] = useState(project.spec);
@@ -69,7 +70,10 @@ function Editor({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spec, materialId, revision]);
 
-  const change = (changes: Partial<JobSpec>) => setSpec((s) => ({ ...s, ...changes }));
+  // Another shape has other holes, so the choices for the old ones make no sense.
+  const change = (changes: Partial<JobSpec>) =>
+    setSpec((s) => ({ ...s, ...changes, ...(changes.shape || changes.panel !== undefined ? { entry: null, hole_entries: [] } : {}) }));
+  const [picked, setPicked] = useState<Way | null>(null); // the way of the wire that a click changes
   const changeBlock = (changes: Partial<JobSpec['block']>) => setSpec((s) => ({ ...s, block: { ...s.block, ...changes } }));
   const changeCutting = (changes: Partial<JobSpec['cutting']>) => setSpec((s) => ({ ...s, cutting: { ...s.cutting, ...changes } }));
   const { block, shape, cutting } = spec;
@@ -106,8 +110,9 @@ function Editor({ project }: { project: Project }) {
             <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => change({ block: roomy(job!.smallest_block, block.x), placement: { x: 0, z: 0 } })}>Fit the block to the part</button>
           </div>
         </section>
+        <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />
       </div>
-      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} />
+      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} />
       <div className="stack">
         <section className="panel" aria-label="Cutting">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Cutting</h2></header>
@@ -129,6 +134,10 @@ function Editor({ project }: { project: Project }) {
               <NumberField label="Speed" unit="mm/s" value={cutting.speed} onChange={(speed) => changeCutting({ speed })} />
               <NumberField label="Wire power" unit="W" value={cutting.power} onChange={(power) => changeCutting({ power })} />
               <NumberField label="Melted gap" unit="mm" value={cutting.kerf} onChange={(kerf) => changeCutting({ kerf })} />
+              <NumberField
+                label="Less power if slow" unit="%" value={Math.round((cutting.power_follows_speed ?? 0) * 100)}
+                onChange={(percent) => changeCutting({ power_follows_speed: percent / 100 })}
+              />
             </div>
             {material && <Differs material={material} spec={spec} onUse={() => changeCutting(cuttingOf(material))} />}
           </div>
@@ -207,7 +216,7 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void }) {
+function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void } & Omit<EntryProps, 'spec' | 'job'>) {
   const { job, view } = props;
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -247,11 +256,12 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
     <section className="panel" aria-label="Preview">
       <header className="ph">
         <Icon path={mdiCubeScan} /><h2>Preview</h2><span className="sp" />
-        <div style={{ width: 250, paddingRight: 8 }}>
-          <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['cut', 'Cut'], ['code', 'G-code']]} />
+        <div style={{ width: 330, paddingRight: 8 }}>
+          <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']]} />
         </div>
       </header>
-      {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} /> : (
+      {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} />
+        : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked} onPick={props.onPick} onChange={props.onChange} /> : (
         <MachineView
           className="tall" focus solid={view === 'shape'} job={job} hot instant
           position={view === 'cut' ? at?.position ?? null : null} done={view === 'cut' ? time : 0}

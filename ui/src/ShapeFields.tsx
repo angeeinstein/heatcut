@@ -32,6 +32,7 @@ function Wing({ shape, set }: { shape: WingShape; set: Set<WingShape> }) {
         <NumberField label="Span" unit="mm" value={shape.span} onChange={(span) => set({ span })} />
         <NumberField label="Sweep" unit="mm" value={shape.sweep} onChange={(sweep) => set({ sweep })} />
         <NumberField label="Twist" unit="°" value={shape.twist} onChange={(twist) => set({ twist })} />
+        <NumberField label="Raise right end" unit="mm" value={shape.rise ?? 0} onChange={(rise) => set({ rise })} />
       </div>
     </>
   );
@@ -97,6 +98,7 @@ export function StepFields({ spec, shape, job, source, change }: {
         />
       )}
       <NumberField label="Turn around the wire" unit="°" value={shape.roll} onChange={(roll) => set({ roll })} />
+      <NumberField label="Largest deviation of the straight wire" unit="mm" value={shape.tolerance ?? 0.2} onChange={(tolerance) => set({ tolerance })} />
       <label className="row" style={{ cursor: 'pointer' }}>
         <input type="checkbox" checked={shape.swap_ends} onChange={(e) => set({ swap_ends: e.target.checked })} />Exchange left and right
       </label>

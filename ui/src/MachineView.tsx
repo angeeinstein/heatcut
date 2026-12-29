@@ -1,8 +1,13 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { mdiArrowExpandAll, mdiCubeOutline, mdiVectorCurve } from '@mdi/js';
 import type { Job, MachineInfo, Point, Position, Ring } from './api';
 import { AXES } from './api';
+import { Icon } from './parts';
 import { useStore } from './store';
 
 // Machine x (travel), y (along the wire) and z (up) in mm. The scene is rotated once so that
@@ -76,6 +81,8 @@ function inside([x, z]: Point, outline: Point[]): boolean {
   return result;
 }
 
+type Look = 'machine' | 'block' | 'end';
+
 class Scene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -83,7 +90,7 @@ class Scene {
   private readonly controls: OrbitControls;
   private readonly machine = new THREE.Group();
   private readonly towers: { post: THREE.Object3D; head: THREE.Object3D }[] = [];
-  private readonly wire: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  private readonly wire: Line2;
   private jobGroup: THREE.Group | null = null;
   private path: Path | null = null;
   private shown: Position | null = null;
@@ -140,19 +147,17 @@ class Scene {
       this.towers.push({ post, head });
     });
 
-    const cylinder = new THREE.CylinderGeometry(2.5, 2.5, 1, 8);
-    this.wire = new THREE.Mesh(cylinder, new THREE.MeshBasicMaterial({ color: css('--w') }));
+    // As thin on the screen from near as from far, so that it never hides the outline it follows
+    this.wire = new Line2(new LineGeometry(), new LineMaterial({ color: css('--w'), linewidth: 1.5 }));
+    this.wire.frustumCulled = false;
     this.machine.add(this.wire);
 
-    // Seen from the left tower and above: x runs to the right and z up, like the jog buttons.
-    this.camera.position.set((x0 + x1) / 2 + 650, 1750, 2350);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set((x0 + x1) / 2, height / 4, -span / 2);
     this.controls.maxPolarAngle = Math.PI / 2;
     this.controls.minDistance = 200;
     this.controls.maxDistance = 8000;
     this.controls.addEventListener('change', () => (this.dirty = true));
-    this.controls.update();
+    this.look('machine');
 
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
@@ -164,7 +169,7 @@ class Scene {
     this.target = position;
     if (position && (!this.shown || instant)) this.shown = { ...position };
     this.wire.material.color = css(hot ? '--hot' : '--w');
-    this.wire.scale.x = this.wire.scale.z = hot ? 1.6 : 1;
+    this.wire.material.linewidth = hot ? 2 : 1.5;
     this.wire.visible = position !== null;
     for (const { post } of this.towers) post.visible = position !== null;
     this.dirty = true;
@@ -177,6 +182,7 @@ class Scene {
       dispose(this.jobGroup);
       this.jobGroup = this.path = null;
     }
+    this.block = job?.spec.block ?? null;
     if (job) {
       const { block } = job.spec;
       const span = this.info.params['wire.span']!.value;
@@ -225,22 +231,46 @@ class Scene {
       }
       this.jobGroup = group;
       this.machine.add(group);
-      if (focus) this.focusOn(block, span);
+      if (focus) this.focusOn(block);
     }
     this.dirty = true;
   }
 
   private focused = '';
+  private block: Job['spec']['block'] | null = null;
 
   /** Look at the block from the front left. Stays put while only the shape changes. */
-  private focusOn(block: Job['spec']['block'], span: number): void {
+  private focusOn(block: Job['spec']['block']): void {
     const key = JSON.stringify(block);
     if (key === this.focused) return;
     this.focused = key;
-    const size = Math.max(block.length, block.width, block.height * 2);
-    this.controls.target.set(block.x + block.length / 2, block.height / 2, -span / 2);
-    this.camera.position.copy(this.controls.target).add(new THREE.Vector3(size * 0.75, size * 0.95, size * 1.7));
+    this.look('block');
+  }
+
+  /** x runs to the right and z up in every view, like the jog buttons. */
+  look(view: Look): void {
+    const value = (path: string) => this.info.params[path]!.value;
+    const [x0, x1, span] = [value('horizontal.min_position'), value('horizontal.max_position'), value('wire.span')];
+    const { target } = this.controls;
+    const from = new THREE.Vector3();
+    if (view === 'machine' || !this.block) {
+      target.set((x0 + x1) / 2, value('vertical.max_position') / 4, -span / 2);
+      from.set(650, 1625, 2890);
+    } else {
+      const { x, length, width, height } = this.block;
+      const size = Math.max(length, width, height * 2);
+      target.set(x + length / 2, height / 2, -span / 2);
+      if (view === 'block') from.set(size * 0.75, size * 0.95, size * 1.7);
+      else {
+        // Along the wire, so that the block fills the picture
+        const half = Math.tan((this.camera.fov * Math.PI) / 360);
+        const across = Math.max(height, length / Math.max(this.camera.aspect, 0.1)) * 0.65;
+        from.set(0, 0, width / 2 + across / half);
+      }
+    }
+    this.camera.position.copy(target).add(from);
     this.controls.update();
+    this.dirty = true;
   }
 
   /** Colours the part of the path that is cut after `time` seconds. */
@@ -299,10 +329,7 @@ class Scene {
       post.position.x = ends[side]!.x;
       head.position.z = ends[side]!.z;
     });
-    const along = ends[1].clone().sub(ends[0]);
-    this.wire.position.copy(ends[0]).addScaledVector(along, 0.5);
-    this.wire.scale.y = along.length();
-    this.wire.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize());
+    this.wire.geometry.setPositions([...ends[0].toArray(), ...ends[1].toArray()]);
   }
 
   destroy(): void {
@@ -343,5 +370,17 @@ export function MachineView(props: {
   useEffect(() => scene.current?.setJob(job, solid, focus), [job, solid, focus, info, theme]);
   useEffect(() => scene.current?.setDone(done), [done, job, solid, info, theme]);
 
-  return <div className={`view3d ${props.className ?? ''}`} ref={host} role="img" aria-label="3D view of the towers, the wire and the foam block" />;
+  const looks: [Look, string, string][] = [
+    ['machine', mdiArrowExpandAll, 'Whole machine'], ['block', mdiCubeOutline, 'Foam block'], ['end', mdiVectorCurve, 'Along the wire'],
+  ];
+  return (
+    <div className={`view3d ${props.className ?? ''}`}>
+      <div className="canvas" ref={host} role="img" aria-label="3D view of the towers, the wire and the foam block" />
+      <div className="looks" role="group" aria-label="View from">
+        {looks.map(([look, icon, name]) => (
+          <button className="ib" key={look} title={name} aria-label={name} disabled={look !== 'machine' && !job} onClick={() => scene.current?.look(look)}><Icon path={icon} /></button>
+        ))}
+      </div>
+    </div>
+  );
 }
