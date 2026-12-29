@@ -28,7 +28,9 @@ too, for example in a container.
 Updates then follow that branch, until you run the command with `HC_BRANCH=main`.
 
 There is no login, so everyone in the same network can operate the machine. Use it only in a
-network you trust.
+network you trust. Changes to the settings, materials and quick actions and installing updates need
+the admin PIN. It is `1234` until you change it under Settings, Admin PIN. `./heatcut info` shows it
+if it was forgotten.
 
 In the checkout (`~/heatcut`):
 
@@ -37,7 +39,7 @@ In the checkout (`~/heatcut`):
 | `./heatcut update` | Get the newest version and apply it, like Install update in HeatCut |
 | `./heatcut apply` | Repair: apply this version again (safe at any time) |
 | `./heatcut rollback` | Back to the version before the last update |
-| `./heatcut info` | Address, version and state |
+| `./heatcut info` | Address, version, state and admin PIN |
 | `./heatcut logs [app\|update]` | Logs |
 
 The same is in HeatCut under Settings, Software update: it looks for a new version, lists what
@@ -76,7 +78,8 @@ uv run heatcut
 ```
 
 Then open http://localhost:8000. Homing takes a minute or two, like on a real machine. The
-simulator's own view (Settings > Connection > Open in a new tab) can speed up time and cause faults.
+Dashboard shows the simulated foam and can speed up simulated time. The simulator's own view
+(Settings > Connection > Open in a new tab) can also cause faults.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -107,6 +110,7 @@ uv run ruff check
 - `src/heatcut/slicer/`: from STEP files, wings and simple shapes to the path of the wire
 - `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
 - `src/heatcut/edited.py`: checks programs that the user edited and writes them for the controller
+- `src/heatcut/app/admin.py`: the admin PIN, and how a new setting is protected with it
 - `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
 - `install.sh`, `heatcut`, `ansible/`, `tools/update_job.py`: installer and updates; check changes with `shellcheck install.sh heatcut`

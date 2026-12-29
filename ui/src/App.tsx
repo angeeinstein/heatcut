@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
-  mdiAlertOctagonOutline, mdiClose, mdiCogs, mdiFileMultipleOutline, mdiFlash, mdiHistory, mdiLayersOutline,
+  mdiAlertOctagonOutline, mdiClose, mdiCogs, mdiFileMultipleOutline, mdiFlash, mdiFullscreen, mdiFullscreenExit, mdiHistory, mdiLayersOutline,
   mdiMonitorDashboard, mdiTuneVertical, mdiVectorPolyline,
 } from '@mdi/js';
 import { Advanced } from './Advanced';
@@ -8,6 +8,7 @@ import { post } from './api';
 import { Dashboard } from './Dashboard';
 import { History } from './History';
 import { Materials } from './Materials';
+import { LockButton, PinRequest } from './Pin';
 import { Icon } from './parts';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
@@ -50,7 +51,9 @@ export function App() {
         {live && <span className="hs mut">{live.target === 'simulator' ? 'Simulator' : 'Real machine'}</span>}
         <span className="sp" />
         <span className="hs"><OpenButton className="btn txt" /></span>
+        <FullScreen />
         {power > 0 && <span className="row heat n" role="status"><Icon path={mdiFlash} />{power.toFixed(0)} W</span>}
+        <LockButton />
         <button className="btn stopb" onClick={() => run(() => post('/emergency-stop'))}>
           <Icon path={mdiAlertOctagonOutline} />STOP
         </button>
@@ -58,7 +61,7 @@ export function App() {
       <nav className="nav" aria-label="Main">
         {Object.entries(PAGES).map(([id, [title, icon]]) => (
           <button key={id} aria-current={id === current ? 'page' : undefined} onClick={() => go(id)}>
-            <Icon path={icon} />{title}
+            <Icon path={icon} /><span>{title}</span>
           </button>
         ))}
       </nav>
@@ -66,6 +69,7 @@ export function App() {
         <Banner />
         {PAGES[current]![2](argument)}
       </main>
+      <PinRequest />
       {toast && (
         <div className="toast" role="alert" key={toast.id}>
           <span>{toast.text}</span>
@@ -75,6 +79,23 @@ export function App() {
         </div>
       )}
     </div>
+  );
+}
+
+/** For touchscreens and tablets, where the browser's own bars only take up room. */
+function FullScreen() {
+  const [full, setFull] = useState(!!document.fullscreenElement);
+  useEffect(() => {
+    const changed = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, []);
+  if (!document.fullscreenEnabled) return null;
+  const name = full ? 'Leave full screen' : 'Full screen';
+  return (
+    <button className="ib" title={name} aria-label={name} onClick={() => run(() => (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()))}>
+      <Icon path={full ? mdiFullscreenExit : mdiFullscreen} />
+    </button>
   );
 }
 

@@ -10,6 +10,7 @@ export interface Cut { spec: JobSpec; project: string | null }
 export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => void }) {
   const state = useStore((s) => s.live?.machine?.state);
   const action = useStore((s) => s.live?.action ?? null);
+  const simulated = useStore((s) => s.live?.target === 'simulator');
   const position = useStore((s) => JSON.stringify(s.live?.machine?.position));
   const [job, setJob] = useState<Job | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -41,20 +42,20 @@ export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => voi
   };
   return (
     <Dialog title={`Cut ${spec.name}`} onClose={onClose}>
-      <p>
+      {simulated ? <p>The simulator puts a block of {block.length} × {block.width} × {block.height} mm on its table and cuts it.</p> : <p>
         Place the block on the table from x = {block.x} to {block.x + block.length} mm, centred between the towers.
         It must be {block.width} mm wide and {block.height} mm high. The towers will move, and the wire gets hot.
-      </p>
+      </p>}
       <p className="mut n">{spec.cutting.speed} mm/s at {spec.cutting.power} W{job && `, about ${duration(job.cutting_time)}`}{job && job.panels.length > 1 && `. This is panel ${spec.panel + 1} of ${job.panels.length}.`}</p>
       {(problem ?? wait) && <p className="er" role="alert">{problem ?? wait}</p>}
-      <label className="row" style={{ minHeight: 40, cursor: 'pointer' }}>
+      {!simulated && <label className="row" style={{ minHeight: 40, cursor: 'pointer' }}>
         <input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />
         The block is in place and the table is clear
-      </label>
+      </label>}
       <div className="row">
         <span className="sp" />
         <button className="btn txt" onClick={onClose}>Back</button>
-        <button className="btn pri" disabled={!placed || !job || !!problem || !!wait || starting} onClick={start}>
+        <button className="btn pri" disabled={(!placed && !simulated) || !job || !!problem || !!wait || starting} onClick={start}>
           {starting ? 'Starting…' : 'Start cut'}
         </button>
       </div>

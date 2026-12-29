@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 log = logging.getLogger(__name__)
 
+Pin = Annotated[str, Field(pattern=r"^[0-9]{4}$")]
+STANDARD_PIN = "1234"
+
 
 class Connection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -25,6 +28,7 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
     connection: Connection = Connection()
+    admin_pin: Pin = STANDARD_PIN
 
 
 class SettingsStore:

@@ -3,6 +3,7 @@ import { mdiDelete, mdiLayersOutline, mdiPlus } from '@mdi/js';
 import type { Material } from './api';
 import { newId, post, put, remove } from './api';
 import { Confirm, Dialog, Field, Icon, NumberField } from './parts';
+import { NeedsPin } from './Pin';
 import { create } from './Projects';
 import { run, useStore } from './store';
 
@@ -19,7 +20,7 @@ export function Materials() {
       </header>
       <p className="pad mut">What a project takes over when you choose the material. Try new values on a piece of scrap first, then measure the melted gap with a test cut.</p>
       <div className="scr">
-        <table className="tbl">
+        <table className="tbl cards">
           <thead><tr><th>Foam</th><th>Speed</th><th>Power</th><th>Melted gap</th><th>Note</th><th /></tr></thead>
           <tbody>
             {materials?.map((m) => (
@@ -72,7 +73,7 @@ function Editor({ material, onClose }: { material: Material; onClose: () => void
       <div className="row">
         <span className="sp" />
         <button className="btn txt" onClick={onClose}>Back</button>
-        <button className="btn pri" disabled={!draft.name.trim() || !(draft.speed > 0) || !(draft.power > 0) || !(draft.kerf >= 0)} onClick={save}>Save</button>
+        <button className="btn pri" disabled={!draft.name.trim() || !(draft.speed > 0) || !(draft.power > 0) || !(draft.kerf >= 0)} onClick={save}><NeedsPin />Save</button>
       </div>
     </Dialog>
   );
@@ -102,7 +103,7 @@ function GapTest({ material, onClose }: { material: Material; onClose: () => voi
       <div className="row">
         <span className="sp" />
         <button className="btn txt" onClick={onClose}>Back</button>
-        <button className="btn pri" disabled={!(kerf > 0 && kerf < 20)} onClick={save}>Save {kerf > 0 && kerf < 20 ? `${kerf} mm` : ''}</button>
+        <button className="btn pri" disabled={!(kerf > 0 && kerf < 20)} onClick={save}><NeedsPin />Save {kerf > 0 && kerf < 20 ? `${kerf} mm` : ''}</button>
       </div>
     </Dialog>
   );
