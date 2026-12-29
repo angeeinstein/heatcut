@@ -22,11 +22,13 @@ while true; do
   fi
   # A lock left behind by a power cut, or from before the computer was renamed.
   rm -f "$profile"/Singleton*
-  # No pinch zoom of the whole page and no swipe back.
+  # No pinch zoom of the whole page and no swipe back. SwiftShader draws the 3D view, slowly, on
+  # computers whose graphics cannot. It is called unsafe because of unknown websites.
   chromium --kiosk "$url" \
     --user-data-dir="$profile" --ozone-platform=wayland --force-device-scale-factor="$scale" \
     --no-first-run --noerrdialogs --disable-infobars --disable-session-crashed-bubble \
     --disable-features=Translate --disable-pinch --overscroll-history-navigation=0 \
+    --enable-unsafe-swiftshader \
     --password-store=basic
   echo "Chromium ended (exit code $?), starting it again."
   sleep 3

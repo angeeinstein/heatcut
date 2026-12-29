@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
@@ -458,12 +458,19 @@ export function MachineView(props: {
   const { position, hot, job, done, solid = false, focus = false, instant = false, foam = null, lifted = false } = props;
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene | null>(null);
+  const [missing, setMissing] = useState(false);
   const info = useStore((s) => s.info);
   const theme = useStore((s) => s.theme); // the scene reads its colours only once
 
   useEffect(() => {
     if (!host.current || !info) return;
-    const created = new Scene(host.current, info);
+    let created: Scene;
+    try {
+      created = new Scene(host.current, info);
+    } catch {
+      setMissing(true); // no 3D graphics in this browser; everything else must go on working
+      return;
+    }
     scene.current = created;
     return () => {
       created.destroy();
@@ -482,9 +489,10 @@ export function MachineView(props: {
   return (
     <div className={`view3d ${props.className ?? ''}`}>
       <div className="canvas" ref={host} role="img" aria-label="3D view of the towers, the wire and the foam block" />
+      {missing && <p className="mut pad" style={{ position: 'relative', maxWidth: 'calc(100% - 150px)' }}>This device cannot show the 3D view. Everything else works.</p>}
       <div className="looks" role="group" aria-label="View from">
         {looks.map(([look, icon, name]) => (
-          <button className="ib" key={look} title={name} aria-label={name} disabled={look !== 'machine' && !job && !foam} onClick={() => scene.current?.look(look)}><Icon path={icon} /></button>
+          <button className="ib" key={look} title={name} aria-label={name} disabled={missing || (look !== 'machine' && !job && !foam)} onClick={() => scene.current?.look(look)}><Icon path={icon} /></button>
         ))}
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import {
   mdiAlertOctagonOutline, mdiClose, mdiCogs, mdiFileMultipleOutline, mdiFlash, mdiFullscreen, mdiFullscreenExit, mdiHistory, mdiLayersOutline,
   mdiMonitorDashboard, mdiTuneVertical, mdiVectorPolyline,
@@ -70,7 +70,7 @@ export function App() {
       </nav>
       <main className="main">
         <Banner />
-        {PAGES[current]![2](argument)}
+        <Safe key={current}>{PAGES[current]![2](argument)}</Safe>
       </main>
       <PinRequest />
       <FilePicker />
@@ -85,6 +85,25 @@ export function App() {
       )}
     </div>
   );
+}
+
+/** An error in one page must not take the others and STOP away. */
+class Safe extends Component<{ children: ReactNode }, { broken: boolean }> {
+  override state = { broken: false };
+
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+
+  override render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <div className="banner crit" role="alert">
+        <span>This page cannot be shown because of an error in HeatCut. STOP and the other pages still work.</span>
+        <button className="btn" onClick={() => location.reload()}>Try again</button>
+      </div>
+    );
+  }
 }
 
 /** For touchscreens and tablets, where the browser's own bars only take up room. */
