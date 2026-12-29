@@ -242,3 +242,35 @@ PIN itself. Projects, cuts, notes and "wire changed" stay open. The PIN is no se
 stored as it is, attempts are not limited, and there is no login. It is asked for on the server, so
 a new setting needs one word in its route (`src/heatcut/app/admin.py`), and the interface asks for
 the PIN by itself. An unlocked browser locks again 10 minutes after its last change.
+
+## 2026-12-29: Large parts are split into blocks along the wire
+
+Owner's wish, simple for the start. A part longer than the wire can cut, or than the chosen foam,
+is split into equal pieces, after the splits at its kinks. Each block is a cut of its own, and the
+history tells which ones are done. The sheet sizes offered (1250 x 600 and 1000 x 500 mm) are usual
+in hardware stores. Pieces have flat ends and nothing that joins them. Not there: splits in height
+or along the travel, moving a split by hand, holes for rods.
+
+## 2026-12-29: Slanted ends are cut first, with the block turned a quarter turn
+
+The wire runs along the part, so it cannot cut an end while the block lies as for the shape. Turned
+by exactly 90 degrees, the block still rests with straight sides against pins or marks. The wire
+then goes down in the plane of the end, with one tower ahead if the end is slanted as seen from
+above; the stretch of the wire limits that to about 15 degrees. How much an end leans is not limited
+by this. The wire stops 1 mm above the table and comes up again beside the good face, so the offcut
+stays in place and the block keeps its sides when it is turned back. The shape is cut as if the
+part went on to a square end. The simulator puts a fresh block on its table for each cut, so it
+never shows both cuts in one block. Rounded ends cannot be cut.
+
+## 2026-12-29: Pins in the table are a machine setting, off by default
+
+Owner's idea: holes in the table for pins that foam is pushed against. The table has none yet, so
+the distance between the holes is 0 and HeatCut gives the place of a block in mm. With a distance,
+HeatCut puts blocks where they touch a row of pins and names the row and holes. Pins fix the block
+along the travel and its angle; along the wire it is still centred by hand. The pins must be taken
+out before the cut, because the wire may come close to the table there.
+
+## 2026-12-29: Long parts are read less finely
+
+Triangles for parts over 0.8 m may be up to 0.05 mm off instead of 0.02 mm. Reading a wing of 2.4 m
+took 36 s, and takes about 5 s now.

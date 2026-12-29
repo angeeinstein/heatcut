@@ -75,7 +75,7 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
         <span style={{ minWidth: 0 }}>
           {progress ? job?.spec.name : program?.name}<br />
           {job && progress
-            ? <span className="mut">Block {job.spec.block.length} × {job.spec.block.width} × {job.spec.block.height} mm</span>
+            ? <span className="mut">{job.panels.length > 1 && `Piece ${job.spec.panel + 1} of ${job.panels.length}. `}{job.spec.cut === 'ends' && 'Slanted ends. '}Block {job.block.length} × {job.block.width} × {job.block.height} mm</span>
             : program && <span className="mut n">Line {program.line} of {program.total_lines}</span>}
         </span>
       </div>

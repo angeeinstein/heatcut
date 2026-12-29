@@ -1,16 +1,19 @@
 // Opening STEP files.
 import { useRef } from 'react';
 import { mdiFileUploadOutline } from '@mdi/js';
-import type { Block, Job, JobSpec, StepFile } from './api';
+import type { Block, FoamSize, Job, JobSpec, StepFile } from './api';
 import { CORNER_BOW, newId, post, put } from './api';
 import { Icon, sketch } from './parts';
 import { go, showError, useStore } from './store';
 
-const up = (value: number, step: number) => Math.ceil(value / step - 1e-9) * step;
+const up = (value: number, step: number) => Number((Math.ceil(value / step - 1e-9) * step).toFixed(3));
 
 /** A block with a little more foam than needed, in sizes that are easy to cut. */
-export const roomy = (smallest: Block, x: number): Block => ({
-  x, length: up(smallest.length, 10), height: up(smallest.height, 10), width: Math.round(smallest.width * 10) / 10,
+export const roomy = (smallest: Block, x: number, foam?: FoamSize | null): Block => ({
+  // The smallest block already lies against pins, if the table has any.
+  x: useStore.getState().info?.params['table.pin_spacing']?.value ? smallest.x : x,
+  length: up(smallest.length, 10), width: up(smallest.width - 1e-3, 0.1),
+  height: foam && foam.height >= smallest.height ? foam.height : up(smallest.height, 10),
 });
 
 /** Uploads a STEP file, makes a project of it and opens it. */

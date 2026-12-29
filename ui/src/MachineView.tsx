@@ -46,25 +46,48 @@ interface Path {
   lines: { points: (readonly [number, number, number])[]; cut: THREE.Line }[];
 }
 
-/** The body between the outlines of its two ends, with closed ends and holes. */
+type Corner = readonly [number, number, number];
+interface Outline { hole: boolean; points: Corner[] }
+
+/** The finished part. `near` is where the block begins along the wire. */
+function partBody(job: Job, near: number): THREE.Mesh {
+  const { block, target, part_left_y: first, part_width: width, spec } = job;
+  /** Where the straight line from a to b meets the left or the right end, with the block as for the shape. */
+  const meets = (side: 0 | 1, a: Point, b: Point): Corner => {
+    const end = job.ends[side];
+    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+    const t = end ? (end.offset + end.by_x * a[0] + end.by_z * a[1] - first) / (width - end.by_x * dx - end.by_z * dz) : side;
+    const [x, y, z] = [a[0] + dx * t, first + width * t, a[1] + dz * t];
+    return spec.cut === 'ends' ? [block.x + y, near + spec.block.x + spec.block.length - x, z] : [x, near + y, z];
+  };
+  const outlines = (side: 0 | 1) => target.map(({ left, right, hole }) => ({ hole, points: left.map((a, i) => meets(side, a, right[i]!)) }));
+  return between(outlines(0), outlines(1), spec.cut === 'ends' ? 1 : 0);
+}
+
+/** The body between flat outlines at two places along the wire. */
 function body(rings: Ring[], near: number, far: number): THREE.Mesh {
+  const at = (side: 'left' | 'right', y: number) => rings.map((ring) => ({ hole: ring.hole, points: ring[side].map(([x, z]): Corner => [x, y, z]) }));
+  return between(at('left', near), at('right', far), 0);
+}
+
+/** Joins the outlines of both ends and closes them. `across` is the coordinate that spans the ends together with z. */
+function between(left: Outline[], right: Outline[], across: 0 | 1): THREE.Mesh {
   const vertices: number[] = [];
-  const add = (y: number, ...points: Point[]) => { for (const [x, z] of points) vertices.push(x, y, z); };
-  for (const { left, right } of rings) {
-    left.forEach((a, i) => {
-      const next = (i + 1) % left.length;
-      const [b, c, d] = [left[next]!, right[i]!, right[next]!];
-      add(near, a); add(far, c); add(near, b); add(near, b); add(far, c); add(far, d);
+  const add = (...points: Corner[]) => { for (const point of points) vertices.push(...point); };
+  left.forEach(({ points }, k) => {
+    const others = right[k]!.points;
+    points.forEach((a, i) => {
+      const next = (i + 1) % points.length;
+      add(a, others[i]!, points[next]!, points[next]!, others[i]!, others[next]!);
     });
-  }
-  for (const [side, y] of [['left', near], ['right', far]] as const) {
-    const flat = (ring: Ring) => ring[side].map(([x, z]) => new THREE.Vector2(x, z));
-    for (const outer of rings.filter((ring) => !ring.hole)) {
-      const outline = flat(outer);
-      const holes = rings.filter((ring) => ring.hole && inside(ring[side][0]!, outer[side])).map(flat);
-      const triangles = THREE.ShapeUtils.triangulateShape(outline, holes);
-      const all = [...outline, ...holes.flat()];
-      for (const triangle of triangles) add(y, ...triangle.map((i): Point => [all[i]!.x, all[i]!.y]));
+  });
+  for (const outlines of [left, right]) {
+    const border = ({ points }: Outline) => points.map((p): Point => [p[across], p[2]]);
+    const flat = (outline: Outline) => border(outline).map(([x, z]) => new THREE.Vector2(x, z));
+    for (const outer of outlines.filter((ring) => !ring.hole)) {
+      const holes = outlines.filter((ring) => ring.hole && inside(border(ring)[0]!, border(outer)));
+      const all = [...outer.points, ...holes.flatMap((ring) => ring.points)];
+      for (const triangle of THREE.ShapeUtils.triangulateShape(flat(outer), holes.map(flat))) add(...triangle.map((i) => all[i]!));
     }
   }
   const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -76,6 +99,7 @@ type Piece = Foam['pieces'][number];
 
 /** The free piece in the place of the wanted part, if it has been cut out already. */
 function partOf(foam: Foam, job: Job | null): Piece | null {
+  if (job?.spec.cut === 'ends') return null; // the part is not cut out yet
   const outline = job?.target.find((ring) => !ring.hole)?.left;
   if (!outline) return null;
   const box = (points: Point[]) => {
@@ -244,9 +268,9 @@ class Scene {
       dispose(this.jobGroup);
       this.jobGroup = this.path = null;
     }
-    this.block = job?.spec.block ?? null;
+    this.block = job?.block ?? null;
     if (job) {
-      const { block } = job.spec;
+      const { block } = job;
       const span = this.info.params['wire.span']!.value;
       const near = (span - block.width) / 2;
       const far = (span + block.width) / 2;
@@ -270,9 +294,15 @@ class Scene {
         p.left_x + ((p.right_x - p.left_x) * y) / span, y, p.left_z + ((p.right_z - p.left_z) * y) / span,
       ));
       const faces = [on(near), on(far)] as const;
-      const start = near + job.part_left_y;
       if (!foam) group.add(box3d, edges);
-      if (!foam && job.target.length) group.add(body(job.target, start, start + job.part_width));
+      if (!foam && job.target.length) group.add(partBody(job, near));
+      const pinRadius = (this.info.params['table.pin_diameter']?.value ?? 0) / 2;
+      for (const { x, y } of job.pins) {
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(pinRadius, pinRadius, 30, 16), new THREE.MeshStandardMaterial({ color: css('--ac') }));
+        pin.rotation.x = Math.PI / 2;
+        pin.position.set(x, y, 15);
+        group.add(pin);
+      }
 
       if (!solid && job.times.length > 1) {
         const lines = faces.map((points, side) => {

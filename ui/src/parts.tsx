@@ -81,11 +81,11 @@ export function Seg<T extends string | number>(props: {
   );
 }
 
-export function Dialog(props: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog(props: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} className="panel dialog" aria-label={props.title} onClose={props.onClose}>
+    <dialog ref={ref} className={`panel dialog ${props.className ?? ''}`} aria-label={props.title} onClose={props.onClose}>
       <header className="ph" style={{ paddingLeft: 16 }}>
         <h2 className="name">{props.title}</h2>
         <button className="ib" onClick={props.onClose} aria-label="Close"><Icon path={mdiClose} /></button>

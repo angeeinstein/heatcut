@@ -10,6 +10,7 @@ import { CutDialog, reasonNotReady } from './CutDialog';
 import { MachineView } from './MachineView';
 import { Confirm, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
 import { DEFAULT_SHAPES, NewButtons, cuttingOf } from './Projects';
+import { BlocksPanel, FoamFields, type CutKind } from './Blocks';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { OpenButton, roomy } from './step';
 import { run, useStore } from './store';
@@ -86,6 +87,18 @@ function Editor({ project }: { project: Project }) {
   const changeBlock = (changes: Partial<JobSpec['block']>) => setSpec((s) => ({ ...s, block: { ...s.block, ...changes } }));
   const changeCutting = (changes: Partial<JobSpec['cutting']>) => setSpec((s) => ({ ...s, cutting: { ...s.cutting, ...changes } }));
   const { block, shape, cutting } = spec;
+  /** Changes that need another block, which is made to fit. */
+  const refit = async (changes: Partial<JobSpec>) => {
+    const next = { ...spec, ...changes, placement: { x: 0, z: 0 } };
+    const found = await post<Job>('/job/preview', { ...next, cut: 'shape', block: null, entry: null, hole_entries: [] }).catch(() => null);
+    change({ ...changes, placement: next.placement, ...(found ? { block: roomy(found.smallest_block, block.x, next.foam) } : {}) });
+  };
+  const pickCut = (panel: number, cut: CutKind) => {
+    if (cut === 'ends') setView((v) => (v === 'entry' ? 'shape' : v));
+    if (panel === spec.panel) change({ cut });
+    else void refit({ panel, cut });
+  };
+  const splits = shape.kind === 'step' || shape.kind === 'wing_panel';
   const edited = !!spec.gcode;
   const edit = () => run(async () => setEditing(await programOf(spec)));
 
@@ -106,13 +119,13 @@ function Editor({ project }: { project: Project }) {
             <input className="plain" aria-label="Project name" maxLength={80} value={spec.name} onChange={(e) => change({ name: e.target.value })} />
           </header>
           <div className="pad stack">
-            {shape.kind === 'step' ? <StepFields spec={spec} shape={shape} job={job} source={project.source} change={change} /> : (
+            {shape.kind === 'step' ? <StepFields shape={shape} source={project.source} change={change} /> : (
               <>
                 <Seg
-                  label="Shape" value={shape.kind} onChange={(kind) => change({ shape: DEFAULT_SHAPES[kind] })}
+                  label="Shape" value={shape.kind} onChange={(kind) => change({ shape: DEFAULT_SHAPES[kind], panel: 0, cut: 'shape' })}
                   options={[['wing_panel', 'Wing'], ['rectangle', 'Rectangle'], ['circle', 'Circle']]}
                 />
-                <ShapeFields key={shape.kind} shape={shape} onChange={(changed) => change({ shape: changed })} />
+                <ShapeFields key={shape.kind} shape={shape} onChange={(changed) => change({ shape: changed, panel: 0, cut: 'shape' })} />
               </>
             )}
           </div>
@@ -120,21 +133,23 @@ function Editor({ project }: { project: Project }) {
         <section className="panel" aria-label="Foam block">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Foam block</h2></header>
           <div className="pad g2" style={{ gap: '14px 10px' }}>
+            {splits && <FoamFields foam={spec.foam ?? null} onChange={(foam) => void refit({ foam, panel: 0, cut: 'shape' })} />}
             <NumberField label="Length" unit="mm" value={block.length} onChange={(length) => changeBlock({ length })} />
             <NumberField label="Width" unit="mm" value={block.width} onChange={(width) => changeBlock({ width })} />
             <NumberField label="Height" unit="mm" value={block.height} onChange={(height) => changeBlock({ height })} />
             <NumberField label="Starts at x" unit="mm" value={block.x} onChange={(x) => changeBlock({ x })} />
             <NumberField label="Move part in x" unit="mm" value={spec.placement.x} onChange={(x) => change({ placement: { ...spec.placement, x } })} />
             <NumberField label="Move part in z" unit="mm" value={spec.placement.z} onChange={(z) => change({ placement: { ...spec.placement, z } })} />
-            <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => change({ block: roomy(job!.smallest_block, block.x), placement: { x: 0, z: 0 } })}>Fit the block to the part</button>
+            <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => change({ block: roomy(job!.smallest_block, block.x, spec.foam), placement: { x: 0, z: 0 } })}>Fit the block to the part</button>
           </div>
         </section>
-        <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />
+        {spec.cut !== 'ends' && <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />}
       </fieldset>
       <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))}>
         <CutBar job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
       </Preview>
       <div className="stack">
+        <fieldset disabled={edited}><BlocksPanel project={project} spec={spec} job={job} onPick={pickCut} /></fieldset>
         <section className="panel" aria-label="Cutting">
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Cutting</h2></header>
           <fieldset className="pad stack" disabled={edited}>
@@ -297,7 +312,7 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
   const speed = (side: 'left' | 'right') => {
     if (!job || !at) return 0;
     const [a, b] = [job.holders[at.index]!, job.holders[at.index + 1]!];
-    const face = (span - job.spec.block.width) / 2 / span;
+    const face = (span - job.block.width) / 2 / span;
     const on = (p: Position, d: 'x' | 'z') => {
       const part = side === 'left' ? face : 1 - face;
       return p[`left_${d}`] + (p[`right_${d}`] - p[`left_${d}`]) * part;
@@ -310,7 +325,7 @@ function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view
       <header className="ph">
         <Icon path={mdiCubeScan} className="hs" /><h2 className="hs">Preview</h2><span className="sp hs" />
         <div className="views">
-          <Seg label="View" value={view} onChange={props.setView} options={[['shape', 'Shape'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']]} />
+          <Seg label="View" value={view} onChange={props.setView} options={([['shape', 'Shape'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']] as const).filter(([id]) => id !== 'entry' || props.spec.cut !== 'ends')} />
         </div>
       </header>
       {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />

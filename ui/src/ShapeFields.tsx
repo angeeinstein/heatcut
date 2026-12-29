@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { mdiClose, mdiFileUploadOutline } from '@mdi/js';
-import type { Airfoil, Job, JobSpec, Shape, StepFile, StepShape, WingShape } from './api';
+import type { Airfoil, JobSpec, Shape, StepFile, StepShape, WingShape } from './api';
 import { get, post } from './api';
 import { Field, Icon, NumberField } from './parts';
 import { run, showError } from './store';
@@ -65,15 +65,14 @@ function AirfoilField({ label, airfoil, onChange }: { label: string; airfoil: Ai
 const mm = (value: number) => Number(value.toFixed(1));
 
 /** Which body of the file is cut, and how it lies on the table. */
-export function StepFields({ spec, shape, job, source, change }: {
-  spec: JobSpec; shape: StepShape; job: Job | null; source: string; change: Set<JobSpec>;
+export function StepFields({ shape, source, change }: {
+  shape: StepShape; source: string; change: Set<JobSpec>;
 }) {
   const [content, setContent] = useState<StepFile | null>(null);
   useEffect(() => { get<StepFile>(`/files/${shape.file}`).then(setContent, showError); }, [shape.file]);
-  const set: Set<StepShape> = (changes) => change({ shape: { ...shape, ...changes }, panel: 0 });
+  const set: Set<StepShape> = (changes) => change({ shape: { ...shape, ...changes }, panel: 0, cut: 'shape' });
   const directions = content?.bodies[shape.body]?.directions ?? [];
   const chosen = shape.wire_axis ? directions.findIndex((d) => String(d.wire_axis) === String(shape.wire_axis)) : 0;
-  const panels = job?.panels ?? [];
   return (
     <>
       <p className="mut small name">{source}</p>
@@ -89,12 +88,6 @@ export function StepFields({ spec, shape, job, source, change }: {
           options={directions.map((d, i) => [
             i, `${mm(d.size[1])} mm side, ${mm(d.size[0])} × ${mm(d.size[2])}${d.cuttable ? '' : ' (outline only)'}`,
           ])}
-        />
-      )}
-      {panels.length > 1 && (
-        <Select
-          label="Panel" value={spec.panel} onChange={(panel) => change({ panel })}
-          options={panels.map((p, i) => [i, `${i + 1} of ${panels.length}, ${mm(p.width)} mm wide`])}
         />
       )}
       <NumberField label="Turn around the wire" unit="°" value={shape.roll} onChange={(roll) => set({ roll })} />
