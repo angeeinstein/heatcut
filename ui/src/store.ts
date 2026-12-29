@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { NoPin } from './admin';
-import type { Axis, Job, Jog, Library, MachineInfo, StateMessage, UpdateStatus } from './api';
+import type { Axis, Foam, Job, Jog, Library, MachineInfo, StateMessage, UpdateStatus } from './api';
 import { get as fetchJson, post } from './api';
 
 export type Theme = 'dark' | 'light';
@@ -14,6 +14,7 @@ interface Store {
   library: Library | null;
   job: Job | null; // the last started cut
   opening: boolean; // a STEP file is being read
+  foam: Foam | null; // on the simulated table, while it is watched
   finished: boolean; // a cut has ended and its result was not dismissed yet
   heat: { time: number; power: number }[]; // the last minute
   toast: { id: number; text: string } | null;
@@ -37,6 +38,7 @@ export const useStore = create<Store>(() => ({
   library: null,
   job: null,
   opening: false,
+  foam: null,
   finished: false,
   heat: [],
   toast: null,
@@ -149,6 +151,31 @@ function receive(live: StateMessage): void {
     finished: s.finished || (!live.job && !!before?.job),
     heat: [...s.heat.filter((h) => h.time > now - 60), { time: now, power: live.machine?.heater.commanded_power ?? 0 }],
   }));
+}
+
+let watchers = 0;
+
+/** Keeps `foam` up to date until the returned function is called. */
+export function watchFoam(): () => void {
+  if (++watchers === 1) void follow();
+  return () => { watchers--; };
+}
+
+async function follow(): Promise<void> {
+  let known = -1;
+  while (watchers > 0) {
+    if (read().live?.target === 'simulator' && read().live?.machine) {
+      try {
+        const { changes, foam } = await fetchJson<{ changes: number; foam: Foam | null }>(`/simulator?known=${known}`);
+        if (foam) set({ foam: foam.block ? foam : null });
+        known = changes;
+      } catch { /* the banner tells if the machine is away */ }
+    } else {
+      known = -1;
+      if (read().foam) set({ foam: null });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 let socket: WebSocket | null = null;

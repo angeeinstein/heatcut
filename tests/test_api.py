@@ -245,8 +245,28 @@ async def test_foam_is_put_on_the_simulated_table(
                     break
             await asyncio.sleep(0.1)
         assert shown["block"]["length"] == 200
+
+        live = await simulator.live(-1)
+        assert live["foam"]["block"]["length"] == 200
+        assert (await simulator.live(live["changes"]))["foam"] is None
+        await simulator.set_time_factor(20)
+        assert simulator.time_factor == 20
+        assert (await simulator.live(-1))["time_factor"] == 20
+        await simulator.clear_table()
+        assert (await simulator.live(live["changes"]))["foam"]["block"] is None
     finally:
         await simulator.stop()
+
+
+def test_real_machine_has_no_simulated_time(core: Core, client: TestClient) -> None:
+    wait(client, connected=True, job_active=False)
+    core.simulator.time_factor = 5
+    assert core.time_factor == 5
+    connection = {"target": "machine", "host": "127.0.0.1", "port": 1}
+    assert client.put("/api/connection", json=connection).status_code == 204
+    assert core.time_factor == 1
+    assert client.get("/api/simulator").status_code == 409
+    assert client.put("/api/simulator/time-factor", json={"value": 5}).status_code == 409
 
 
 def test_step_file_from_upload_to_cut(core: Core, client: TestClient, tmp_path: Path) -> None:

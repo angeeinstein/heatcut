@@ -104,7 +104,8 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
 function Numbers({ progress }: { progress: Progress | null }) {
   const heater = useHeater();
   const speed = useStore((s) => s.job?.spec.cutting.speed);
-  const doneAt = progress && timeOfDay(new Date(Date.now() + progress.remaining * 1000));
+  const factor = useStore((s) => s.live?.time_factor ?? 1);
+  const doneAt = progress && timeOfDay(new Date(Date.now() + (progress.remaining * 1000) / factor));
   const numbers = [
     ['Speed', progress && speed ? `${((speed * progress.speed_percent) / 100).toFixed(1)} mm/s` : '–'],
     ['Power', heater.power], ['Voltage', heater.voltage], ['Current', heater.current],
@@ -123,8 +124,10 @@ function Numbers({ progress }: { progress: Progress | null }) {
 function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
   const cut = useStore((s) => s.library?.cuts.at(-1));
   const name = useStore((s) => s.job?.spec.name);
+  const deviations = useStore((s) => s.foam?.deviations);
   if (!cut || cut.spec.name !== name) return null;
   const good = cut.result === 'finished';
+  const off = good && deviations ? Math.max(...Object.values(deviations).flatMap((face) => [face.too_large, face.too_small])) : null;
   return (
     <div className="pad stack" style={{ gap: 10 }}>
       <div className="row">
@@ -132,6 +135,7 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
         <span>
           {good ? `${name} finished after ${clock(cut.cutting_time)} of cutting`
             : `${name} ${cut.result === 'cancelled' ? 'was cancelled' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, heat it and move it out by hand.`}
+          {off !== null && <><br /><span className="mut small">In the simulation, the part is within {Math.max(0.1, off).toFixed(1)} mm of its shape.</span></>}
         </span>
       </div>
       <div className="g2">

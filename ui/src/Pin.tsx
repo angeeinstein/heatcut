@@ -32,13 +32,17 @@ function PinPad({ status, wrong, busy, onPin, onType }: {
   status: ReactNode; wrong: boolean; busy: boolean; onPin: (pin: string) => void; onType: () => void;
 }) {
   const [pin, setPin] = useState('');
+  // Kept outside of the state as well, because fast typing can be ahead of the drawing.
+  const typed = useRef('');
+  const type = (text: string) => { typed.current = text; setPin(text); };
   const press = (key: string) => {
     if (busy) return;
     onType();
-    if (key === 'Backspace') return setPin(pin.slice(0, -1));
-    if (pin.length + 1 < LENGTH) return setPin(pin + key);
-    setPin('');
-    onPin(pin + key);
+    if (key === 'Backspace') return type(typed.current.slice(0, -1));
+    const text = typed.current + key;
+    if (text.length < LENGTH) return type(text);
+    type('');
+    onPin(text);
   };
   const latest = useRef(press);
   latest.current = press;

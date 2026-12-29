@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable
 from importlib.metadata import version
@@ -68,6 +67,10 @@ class ConsoleRequest(_Model):
     """In mm/s, for G1 without F."""
 
 
+class TimeFactorRequest(_Model):
+    value: Annotated[float, Field(ge=1, le=100)]
+
+
 class KerfRequest(_Model):
     material: Annotated[str, Field(max_length=80)] = ""
     speed: Annotated[float, Field(gt=0, le=100)]
@@ -124,7 +127,7 @@ def state_message(core: Core) -> dict[str, Any]:
             {
                 "project": active.project,
                 "started": active.started,
-                "elapsed": max(0.0, time.time() - active.started),
+                "elapsed": active.elapsed,
                 "remaining": active.remaining,
                 "fraction": active.fraction,
                 "time_done": active.time_done,
@@ -136,6 +139,7 @@ def state_message(core: Core) -> dict[str, Any]:
         ),
         "offline_reason": None if status else controller.offline_reason,
         "target": core.settings.current.connection.target,
+        "time_factor": core.time_factor,
         "update": _update_message(core.updater) if core.updater.available else None,
         "events": [
             {"id": e.id, "time": e.time, "level": e.level, "text": e.text}
@@ -188,6 +192,23 @@ def _routes(core: Core) -> APIRouter:
     @router.put("/connection", dependencies=[ADMIN])
     async def set_connection(connection: Connection) -> Response:
         return await done(core.set_connection(connection))
+
+    # Only with the simulator
+
+    @router.get("/simulator")
+    async def simulator(known: int = -1) -> dict[str, Any]:
+        """The simulated foam to look at. `known` is the state that the screen already shows."""
+        return await core.require_simulator().live(known)
+
+    @router.put("/simulator/time-factor")
+    async def set_time_factor(request: TimeFactorRequest) -> Response:
+        return await done(core.require_simulator().set_time_factor(request.value))
+
+    @router.delete("/simulator/foam")
+    async def clear_table() -> Response:
+        if controller.active:
+            raise CommandRejected("The foam is being cut.")
+        return await done(core.require_simulator().clear_table())
 
     @router.post("/update", dependencies=[ADMIN])
     async def update() -> Response:

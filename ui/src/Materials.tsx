@@ -20,7 +20,7 @@ export function Materials() {
       </header>
       <p className="pad mut">What a project takes over when you choose the material. Try new values on a piece of scrap first, then measure the melted gap with a test cut.</p>
       <div className="scr">
-        <table className="tbl">
+        <table className="tbl cards">
           <thead><tr><th>Foam</th><th>Speed</th><th>Power</th><th>Melted gap</th><th>Note</th><th /></tr></thead>
           <tbody>
             {materials?.map((m) => (

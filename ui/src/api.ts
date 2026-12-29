@@ -42,6 +42,7 @@ export interface StateMessage {
   machine: Machine | null;
   offline_reason: string | null;
   target: 'simulator' | 'machine';
+  time_factor: number; // above 1 only while the simulator runs faster than real time
   update: UpdateStatus | null;
   events: LogEvent[];
   revision: number; // changes when projects, materials or machine values must be loaded again
@@ -117,6 +118,13 @@ export interface JobSpec {
 export const CORNER_BOW = 5;
 
 export interface Ring { left: Point[]; right: Point[]; hole: boolean }
+
+/** Foam on the simulated table, as the wire has cut it so far. */
+export interface Foam {
+  block: Block | null;
+  pieces: { on_table: boolean; solids: { y0: number; y1: number; a: Point[][]; b: Point[][] }[] }[];
+  deviations: Record<string, { too_large: number; too_small: number; mean: number }> | null;
+}
 
 /** A sliced cut. If one of the checks is an error, it cannot be started. */
 export interface Job {

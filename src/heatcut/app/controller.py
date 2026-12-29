@@ -77,11 +77,15 @@ class ActiveJob:
     started: float
     """Seconds since the epoch."""
     wanted: Overrides = Overrides()
+    elapsed: float = 0.0
+    """Seconds since the start, with pauses."""
     cutting_time: float = 0.0
     """Seconds spent cutting, without pauses."""
     time_done: float = 0.0
     """Seconds of the planned cutting time that are done."""
     seen: float | None = None
+    """When the machine was last seen in this job."""
+    was_cutting: bool = False
     cancelled: bool = False
 
     @property
@@ -110,10 +114,12 @@ class MachineController:
         job_ended: Callable[[ActiveJob, Result], None] = lambda job, result: None,
         before_job: Callable[[Job, str | None], Awaitable[None]] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        time_factor: Callable[[], float] = lambda: 1.0,
     ) -> None:
         """`connect` returns a connected backend; it is called again after every loss.
 
         `locked` returns a reason while nothing may be started, for example during an update.
+        `time_factor` tells how fast the machine's time runs. Only simulated time can run faster.
         """
         self.config = config
         self.status: MachineStatus | None = None
@@ -134,6 +140,7 @@ class MachineController:
         self._connected_backend: MachineBackend | None = None
         self._switch = asyncio.Event()
         self._clock = clock
+        self._time_factor = time_factor
         self._command_lock = asyncio.Lock()
         self._stop_count = 0
         self._next_event = 1
@@ -223,15 +230,17 @@ class MachineController:
                 self._end_job("finished" if finished else self._reason_to_end(active))
             return
         now = self._clock()
-        if status.state is MachineState.RUNNING:
-            if active.seen is not None:
-                active.cutting_time += now - active.seen
-            active.seen = now
+        passed = 0.0 if active.seen is None else (now - active.seen) * self._time_factor()
+        active.seen = now
+        active.elapsed += passed
+        cutting = status.state is MachineState.RUNNING
+        if cutting:
+            if active.was_cutting:
+                active.cutting_time += passed
             if status.program:
                 done = active.job.time_cut(status.program.line, status.position)
                 active.time_done = max(active.time_done, done)
-        else:
-            active.seen = None
+        active.was_cutting = cutting
 
     @staticmethod
     def _reason_to_end(active: ActiveJob) -> Result:
