@@ -61,12 +61,21 @@ def turned(solid: Solid, axis: Vector, roll: float, swap_ends: bool) -> tuple[Ar
 
     # Already level in the file is preferred over a tiny gain from tilting an airfoil.
     square = [k * math.pi / 2 for k in range(4)]
+    up = base @ (np.eye(3)[2] if abs(along[2]) < 0.9 else np.eye(3)[1])
     axes = np.array(
         [-math.atan2(base[0] @ e, base[2] @ e) for e in np.eye(3) if abs(along @ e) < 0.999]
     )
     level = [float(a) + s for a in axes for s in square]
     tilted = [-math.atan2(z, x) for x, z in edges if math.hypot(x, z) > 1e-6]
-    best = min(level, key=lambda a: (round(height(a), 3), abs(a)))
+    # What is up in the file stays up if both ways are equally flat.
+    best = min(
+        level,
+        key=lambda a: (
+            round(height(a), 2),
+            -round(up[0] * math.sin(a) + up[2] * math.cos(a), 3),
+            round(up[0] * math.cos(a) - up[2] * math.sin(a), 3),
+        ),
+    )
     lowest = min(tilted, key=height, default=best)
     if height(lowest) < 0.8 * height(best):
         best = lowest
@@ -122,6 +131,8 @@ def section(points: Array, triangles: Indices, y: float) -> list[Array]:
 
 
 def _curved(distance: float) -> str:
+    if distance > 20:
+        return "Its surface is curved along the wire."
     return (
         f"Its surface is curved along the wire, up to {distance:.1f} mm away from a straight line."
     )
@@ -251,7 +262,12 @@ def find_panels(
         found = body.panel(start, end)
         if isinstance(found, Panel):
             panels.append(found)
-        elif len(panels) >= max_panels or end - start < 2 * MIN_PANEL_MM:
+        elif len(panels) >= max_panels:
+            raise NotCuttable(
+                f"More than {max_panels} straight panels would be needed to follow its shape. "
+                "Allow more panels or a larger deviation."
+            )
+        elif end - start < 2 * MIN_PANEL_MM:
             raise NotCuttable(whole)
         else:
             halve(start, (start + end) / 2)

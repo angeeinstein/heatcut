@@ -64,3 +64,6 @@ EPS:
 - `materials.eps.melt_temperature`: 160 °C. Compare with the measured wire temperature.
 - `materials.eps.gap_conductance`: 0.0002 W/K. Test cuts at low speed.
 - `materials.eps.drag`: 0.0001 N/mm. Measure how far the wire lags in a fast cut.
+- How wide the melted gap is for each foam, at which speed and power, and how it grows when the
+  wire is slower. The slicer uses the value of the material and an exponent of 0.78 until test
+  cuts give better ones.

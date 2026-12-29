@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import multiprocessing
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
@@ -18,6 +19,8 @@ from typing import ParamSpec, TypeVar
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
 from heatcut.slicer.models import SliceRequest, SliceResult, StepFile
+
+log = logging.getLogger(__name__)
 
 TIMEOUT_S = 120.0
 
@@ -76,7 +79,14 @@ class SlicerService:
                 ) from None
             except BrokenProcessPool:
                 self._kill()
+                log.warning("the slicer process ended unexpectedly")
                 raise JobError("The slicer crashed on this file. Try exporting it again.") from None
+
+            except (JobError, asyncio.CancelledError):
+                raise
+            except Exception as error:
+                log.exception("the slicer failed")
+                raise JobError("The slicer could not work with this shape.") from error
 
     async def inspect_step(self, file: str) -> StepFile:
         """Raises `JobError` with a message for the user."""

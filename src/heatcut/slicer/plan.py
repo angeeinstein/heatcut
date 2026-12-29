@@ -16,7 +16,7 @@ from heatcut.config import MachineConfig
 from heatcut.jobs import CLEARANCE_MM, MIN_WALL_MM, Block, CutMove, Job, JobError, max_wire_power
 from heatcut.limits import check_position
 from heatcut.slicer.contours import Array, Indices, RingPair
-from heatcut.slicer.kerf import compensate, kerf_at
+from heatcut.slicer.kerf import compensate, evened, kerf_at
 from heatcut.slicer.models import (
     Check,
     Cutting,
@@ -132,22 +132,19 @@ def _longest_stop(timed: _Timed, speed: float) -> float:
     return longest
 
 
-def expected_deviation(rings: Sequence[RingPair], timed: _Timed, cutting: Cutting) -> float:
+def expected_deviation(
+    rings: Sequence[RingPair], joints: Sequence[RingPair], timed: _Timed, cutting: Cutting
+) -> float:
     """Cut the shape on paper and measure how far the surface is from the target.
 
     Inner corners cannot be sharper than the round gap of the wire, so what remains there is
     not counted.
     """
     worst = 0.0
-    speeds = (
-        (0.0, timed.left, timed.speed_left),
-        (0.5, (timed.left + timed.right) / 2, None),
-        (1.0, timed.right, timed.speed_right),
-    )
-    for t, path, speed in speeds:
-        if speed is None:
-            speed = _lengths(path) / timed.durations
-        radius = np.maximum(kerf_at(cutting, np.minimum(speed / cutting.speed, 1)) / 2, 1e-3)
+    for t in (0.0, 0.5, 1.0):
+        path = timed.left + (timed.right - timed.left) * t
+        share = evened(_lengths(path), timed.durations * cutting.speed)
+        radius = np.maximum(kerf_at(cutting, share) / 2, 1e-3)
         lines = shapely.linestrings(np.stack([path[:-1], path[1:]], axis=1))
         gap = shapely.union_all(shapely.buffer(lines, radius, quad_segs=12))
         target = _region([ring.at(t) for ring in rings])
@@ -162,8 +159,12 @@ def expected_deviation(rings: Sequence[RingPair], timed: _Timed, cutting: Cuttin
         size = float(np.median(radius))
         reach = target.buffer(size, quad_segs=24).buffer(-size, quad_segs=24)
         border = shapely.segmentize(reach.boundary, 0.5)
-        points = shapely.points(shapely.get_coordinates(border))
-        worst = max(worst, float(np.max(shapely.distance(points, surface))))
+        points = np.asarray(shapely.points(shapely.get_coordinates(border)))
+        for joint in joints:  # the mouths of the cuts through the part are meant to be there
+            mouth = shapely.linestrings(joint.at(t))
+            points = points[shapely.distance(points, mouth) > 3 * np.max(radius)]
+        if len(points):
+            worst = max(worst, float(np.max(shapely.distance(points, surface))))
     return worst
 
 
@@ -330,7 +331,7 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         way = [[outside, z], [max(outside, x - _APPROACH_MM), z]]
         return np.vstack([way, path, way[::-1]])
 
-    route = Route(with_entry(route.left), with_entry(route.right), route.slits)
+    route = Route(with_entry(route.left), with_entry(route.right), route.slits, route.joints)
     timed = _time(config, cutting, route, y, width)
     powers = _powers(cutting, timed)
 
@@ -360,7 +361,7 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
 
     deviation: float | None = None
     if not any(c.id == "route" for c in checks):
-        deviation = expected_deviation(rings, timed, cutting)
+        deviation = expected_deviation(rings, route.joints, timed, cutting)
         if math.isinf(deviation):
             deviation = None
             checks.append(

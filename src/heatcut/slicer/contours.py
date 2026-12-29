@@ -119,11 +119,12 @@ def _pair_by_corners(left: Array, right: Array) -> tuple[Array, Array]:
 
 def _pair_by_surface(
     left: Array, right: Array, between: Sequence[tuple[float, Array]]
-) -> tuple[Array, Array]:
+) -> tuple[Array, Array, Array, Array]:
     """Find the pairs whose connecting lines lie on the known outlines in between.
 
     This is the general case, for example a square end that turns into a round one. The best
-    order-preserving pairing is found with dynamic programming.
+    order-preserving pairing is found with dynamic programming. Returns both rings, starting at
+    the first pair, and the matching fractions of their lengths.
     """
 
     def sampled(ring: Array) -> tuple[Array, Array]:
@@ -180,23 +181,38 @@ def _pair_by_surface(
         pairs.append((i, j))
     pairs.reverse()
     index = np.array(pairs[:-1])
-    return a[index[:, 0]], b[index[:, 1]]
+    return a[:-1], b[:-1], at_a[index[:, 0]], at_b[index[:, 1]]
 
 
-def _smoothed(pair: tuple[Array, Array]) -> tuple[Array, Array]:
-    """Even out the steps that come from pairing sampled points."""
-    window = 7
-    weights = np.ones(window) / window
+def _smoothed(
+    pairing: tuple[Array, Array], left: Array, right: Array, window: int
+) -> tuple[Array, Array]:
+    """Even out the steps that come from pairing sampled points.
 
-    def smooth(ring: Array) -> Array:
-        around = np.vstack([ring[-(window // 2) :], ring, ring[: window // 2]])
-        result = np.column_stack([np.convolve(around[:, k], weights, "valid") for k in (0, 1)])
-        # Corners and their surroundings stay as they are.
-        turn = np.hypot(*(result - ring).T) > 0.05
-        near = np.convolve(np.concatenate([turn[-3:], turn, turn[:3]]), np.ones(7), "valid") > 0
-        return np.where(near[:, None], ring, result)
+    `pairing` holds matching fractions of the length of both rings. Smoothing their difference
+    against their sum keeps the order.
+    """
+    u, v = pairing
+    total = np.append(u + v, 2.0)
+    difference = np.append(u - v, u[0] - v[0])
+    count = 2 * _MATCH_POINTS
+    even = np.linspace(0, 2, count, endpoint=False)
+    around = np.interp(even, total, difference)
+    around = np.concatenate([around[-window:], around, around[:window]])
+    smooth = np.convolve(around, np.ones(2 * window + 1) / (2 * window + 1), "valid")
+    pos_a, pos_b = _positions(left), _positions(right)
 
-    return smooth(pair[0]), smooth(pair[1])
+    # Corners must be hit exactly, on whichever side they are.
+    u, v = (even + smooth) / 2, (even - smooth) / 2
+    at = [even]
+    for ring, pos, values in ((left, pos_a, u), (right, pos_b, v)):
+        marks = pos[corners(ring)] / pos[-1]
+        for turn in (-1.0, 0.0, 1.0):
+            inside = (marks + turn >= values[0]) & (marks + turn <= values[-1])
+            at.append(np.interp(marks[inside] + turn, values, even))
+    where = np.unique(np.concatenate(at))
+    u, v = np.interp(where, even, u) % 1.0, np.interp(where, even, v) % 1.0
+    return _points_at(left, pos_a, u * pos_a[-1]), _points_at(right, pos_b, v * pos_b[-1])
 
 
 def deviation(ring: Array, other: Array) -> float:
@@ -236,10 +252,16 @@ def pair_rings(
     found = error(first)
     if found <= tolerance:
         return *first, found
-    raw = _pair_by_surface(left, right, between)
-    candidates = [(found, first), *((error(p), p) for p in (_smoothed(raw), raw))]
-    found, pair = min(candidates, key=lambda c: c[0])
-    return *pair, found
+    a, b, u, v = _pair_by_surface(left, right, between)
+    # The smoothest pairing that is good enough gives the most even speed.
+    for window in (24, 10, 4, 1):
+        pair = _smoothed((u, v), a, b, window)
+        error_now = error(pair)
+        if error_now < found:
+            found, first = error_now, pair
+        if found <= tolerance:
+            break
+    return *first, found
 
 
 def nested(rings: Sequence[Array]) -> list[tuple[Array, bool]]:
