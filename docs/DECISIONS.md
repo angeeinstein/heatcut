@@ -184,3 +184,10 @@ returns through the same gap. A hole therefore leaves a thin cut in the part; th
 The slicer gets the gap at one speed from the material and widens it for the slower end of a
 tapered part: kerf * (speed / local speed) ^ 0.78. The exponent is a fit to the uncalibrated
 model in WIRE_PHYSICS.md. The slicer does not compensate the lag of the wire.
+
+## 2026-12-29: The user can choose where the wire enters the part and its holes
+
+Owner's wish. The places are points on the left end, measured from the middle of the part, so they
+stay valid when the block or the placement changes. Without a choice the slicer takes the front
+and the shortest way to each hole. A choice that would cut into something else is an error and is
+never replaced silently.

@@ -115,6 +115,15 @@ class Cutting(_Model):
     """Share of the power that is reduced along with the mean speed of the wire."""
 
 
+class HoleEntry(_Model):
+    """Where the wire leaves another outline to reach a hole."""
+
+    hole: Annotated[int, Field(ge=0)]
+    """Index in `SliceResult.target`. Ignored if there is no such hole."""
+    start: Point
+    """Near which point of an outline the cut to the hole begins. See `SliceRequest.entry`."""
+
+
 class SliceRequest(_Model):
     name: Annotated[str, Field(min_length=1, max_length=80)]
     shape: SliceShape
@@ -124,6 +133,14 @@ class SliceRequest(_Model):
     """None uses the smallest block that works."""
     placement: Placement = Placement()
     cutting: Cutting
+    entry: Point | None = None
+    """Near which point the wire first meets the part. None is the front, at the lowest x.
+
+    Seen on the left end, in mm from the middle of the bounding box of all its outlines, so that
+    it stays valid when the block or the placement changes.
+    """
+    hole_entries: Annotated[tuple[HoleEntry, ...], Field(max_length=200)] = ()
+    """For holes without one, the shortest way is used."""
 
     @property
     def power(self) -> float:
@@ -155,6 +172,15 @@ class Ring(_Model):
     hole: bool
 
 
+class Slit(_Model):
+    """The cut through the part to a hole, from the other outline to the hole."""
+
+    hole: int
+    """Index in `SliceResult.target`."""
+    left: tuple[Point, Point]
+    right: tuple[Point, Point]
+
+
 class SliceResult(_Model):
     checks: tuple[Check, ...]
     """If one of them is an error, the job cannot be cut."""
@@ -169,6 +195,9 @@ class SliceResult(_Model):
     """Outlines of the finished part at its own ends."""
     foam_target: tuple[Ring, ...]
     """The same on the foam faces. Differs only if the block is wider than the part."""
+    entry: tuple[Point, Point]
+    """Where the wire first meets the part, on its left and right end."""
+    slits: tuple[Slit, ...]
     path_left: tuple[Point, ...]
     path_right: tuple[Point, ...]
     """Where the wire passes the two foam faces."""
