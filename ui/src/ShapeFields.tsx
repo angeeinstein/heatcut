@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { mdiClose, mdiFileUploadOutline } from '@mdi/js';
-import type { Airfoil, BlockPart, Font, Job, OutlineShape, Shape, StepFile, StepShape, TextShape, WingShape } from './api';
+import type { Airfoil, BlockPart, Font, OutlineShape, Shape, StepFile, StepShape, TextShape, WingShape } from './api';
 import { get, post } from './api';
 import { pickFile } from './files';
 import { Field, Icon, NumberField } from './parts';
@@ -105,12 +105,12 @@ function AirfoilField({ label, airfoil, onChange }: { label: string; airfoil: Ai
 const mm = (value: number) => Number(value.toFixed(1));
 
 /** Which body of the file is cut, and how it lies on the table. */
-export function StepFields({ shape, panel, panels, source, change }: {
-  shape: StepShape; panel: number; panels: Job['panels']; source: string; change: Set<BlockPart>;
+export function StepFields({ shape, source, change }: {
+  shape: StepShape; source: string; change: Set<BlockPart>;
 }) {
   const [content, setContent] = useState<StepFile | null>(null);
   useEffect(() => { get<StepFile>(`/files/${shape.file}`).then(setContent, showError); }, [shape.file]);
-  const set: Set<StepShape> = (changes) => change({ shape: { ...shape, ...changes }, panel: 0 });
+  const set: Set<StepShape> = (changes) => change({ shape: { ...shape, ...changes } });
   const directions = content?.bodies[shape.body]?.directions ?? [];
   const chosen = shape.wire_axis ? directions.findIndex((d) => String(d.wire_axis) === String(shape.wire_axis)) : 0;
   return (
@@ -128,12 +128,6 @@ export function StepFields({ shape, panel, panels, source, change }: {
           options={directions.map((d, i) => [
             i, `${mm(d.size[1])} mm side, ${mm(d.size[0])} × ${mm(d.size[2])}${d.cuttable ? '' : ' (outline only)'}`,
           ])}
-        />
-      )}
-      {panels.length > 1 && (
-        <Select
-          label="Panel" value={panel} onChange={(panel) => change({ panel })}
-          options={panels.map((p, i) => [i, `${i + 1} of ${panels.length}, ${mm(p.width)} mm wide`])}
         />
       )}
       {/* Older projects turn the part here, newer ones in its position. */}

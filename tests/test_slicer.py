@@ -330,7 +330,8 @@ def test_directions_that_can_be_cut(name: str, files: Path) -> None:
     assert len(along.panels) == expected or name == "curved_wing" and len(along.panels) > 1
     assert bool(along.reason) != along.cuttable
     assert all(panel.deviation <= 0.2 for panel in along.panels)
-    if name not in ("box", "letter", "sphere"):
+    # The boxes with slanted ends can lie on their side, where no end needs a cut of its own.
+    if name not in ("box", "letter", "sphere", "slanted_box", "steep_box"):
         assert body.directions[0] == along
     assert max(body.mesh.indices) < len(body.mesh.positions) // 3
 
@@ -521,3 +522,111 @@ async def test_service_survives_a_crash_and_a_hang(files: Path) -> None:
         assert (await service.inspect_step("box.step")).bodies
     finally:
         service.close()
+
+
+def middle_path(result: SliceResult) -> Any:
+    return (np.array(result.path_left) + np.array(result.path_right)) / 2
+
+
+def first_side_of(result: SliceResult, center: tuple[float, float]) -> str:
+    """Which side of the point the wire passes first."""
+    path = middle_path(result)
+    crossing = np.flatnonzero(np.diff(np.sign(path[:, 0] - center[0])))
+    near = [i for i in crossing if abs(path[i, 1] - center[1]) < 40]
+    return "top" if path[near[0], 1] > center[1] else "underside"
+
+
+@pytest.mark.parametrize("asked", ["auto", "top", "underside"])
+def test_order_of_the_sides(asked: str, machine: MachineConfig, files: Path) -> None:
+    question = request(step("drilled_wing"), first_side=asked)
+    result = slice_part(question, machine, files)
+    assert result.ok
+    x, z = Polygon(
+        RingPair(np.array(result.foam_target[0].left), np.array(result.foam_target[0].right)).at(
+            0.5
+        )
+    ).centroid.coords[0]
+    assert first_side_of(result, (x - 40, z)) == ("underside" if asked == "underside" else "top")
+    piece = cut(question, result, machine, kerf=KERF).piece_like("left", wanted(result, 0))
+    assert piece
+    # The slit to the hole is wider than any other difference.
+    assert wanted(result, 0).buffer(-0.15).difference(piece).area < 8 * KERF * 1.3
+    assert piece.difference(wanted(result, 0).buffer(0.15)).area < 0.1
+
+
+def test_order_is_chosen_for_each_outline(machine: MachineConfig, files: Path) -> None:
+    boxes = [[[x, 0], [x + 40, 0], [x + 40, 20], [x, 20]] for x in (0, 60)]
+    for asked in ("top", "underside"):
+        result = slice_part(
+            request({"kind": "outline", "rings": boxes}, first_side=asked,
+                    block={"x": 300, "length": 160, "height": 60, "width": 300}),
+            machine, files,
+        )  # fmt: skip
+        assert result.ok
+        for ring in result.foam_target:
+            center = np.mean(ring.left, axis=0)
+            assert first_side_of(result, (center[0], center[1])) == asked
+
+
+ROOMY = {"x": 300, "length": 160, "height": 60, "width": 300}
+
+
+def test_the_wire_comes_in_at_the_thin_end(machine: MachineConfig, files: Path) -> None:
+    wedge = [[0, 0], [100, 9], [100, 11], [0, 20]]
+    for turned in (False, True):
+        ring = [[100 - x, z] for x, z in wedge] if turned else wedge
+        result = slice_part(
+            request({"kind": "outline", "rings": [ring]}, block=ROOMY), machine, files
+        )
+        assert result.ok
+        x = np.array(result.target[0].left)[:, 0]
+        thin_end = x.min() if turned else x.max()
+        assert abs(result.entry[0][0] - thin_end) < 2
+
+
+GENTLE = {"power": 26.4, "kerf": 0.487, "kerf_exponent": 0.78, "less_power_if_thin": 0.3}
+
+
+def test_less_power_where_the_part_is_thin(machine: MachineConfig, files: Path) -> None:
+    question = request(step("straight_wing"), cutting=GENTLE)
+    result = slice_part(question, machine, files)
+    assert result.ok
+    path, powers = middle_path(result), np.array(result.powers)
+    tail = min(p[0] for p in result.target[0].left)
+    in_part = path[:, 0] > tail - 0.2
+    assert powers[in_part & (path[:, 0] < tail + 8)].max() < 0.9 * 26.4
+    # Enough is left for the wire to melt its way.
+    assert powers.min() > 0.8 * 26.4
+    thick = (path[:, 0] > tail + 100) & (path[:, 0] < tail + 130)
+    assert thick.any() and powers[thick].min() == pytest.approx(26.4)
+    assert powers[0] == 26.4
+    # The path allows for the narrower gap, so the part keeps its shape.
+    done = cut(question, result, machine, material="xps")
+    for face, t in (("left", 0.0), ("right", 1.0)):
+        target = wanted(result, t)
+        piece = done.piece_like(face, target)
+        assert piece
+        assert abs(compare(piece, target).mean) < 0.03
+
+
+def test_same_power_without_the_option_and_in_thick_parts(
+    machine: MachineConfig, files: Path
+) -> None:
+    plain = slice_part(request(step("straight_wing")), machine, files)
+    assert set(plain.powers) == {33}
+    thick = slice_part(request(step("box"), cutting=GENTLE), machine, files)
+    assert set(thick.powers) == {26.4}
+
+
+def test_warning_for_thin_foam(machine: MachineConfig, files: Path) -> None:
+    def warned(shape: dict[str, Any]) -> bool:
+        asked = request(shape, block=ROOMY if shape["kind"] in ("outline", "rectangle") else None)
+        return any(c.id == "thin" for c in slice_part(asked, machine, files).checks)
+
+    assert warned({"kind": "rectangle", "length": 60, "height": 1.2})
+    fin = [[0, 0], [60, 0], [60, 30], [30, 30], [30, 1.2], [0, 1.2]]
+    assert warned({"kind": "outline", "rings": [fin]})
+    # The end of a usual trailing edge is not worth a warning.
+    assert not warned(WING)
+    assert not warned(step("straight_wing"))
+    assert not warned({"kind": "rectangle", "length": 60, "height": 5})

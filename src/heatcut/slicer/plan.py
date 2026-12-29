@@ -15,14 +15,16 @@ from heatcut.axes import Axis, AxisPosition
 from heatcut.config import MachineConfig
 from heatcut.jobs import CLEARANCE_MM, MIN_WALL_MM, Block, CutMove, Job, JobError, max_wire_power
 from heatcut.limits import check_position
-from heatcut.slicer.contours import Array, Indices, RingPair
+from heatcut.slicer.contours import Array, Indices, RingPair, dense
 from heatcut.slicer.corners import Bows, Fits
-from heatcut.slicer.kerf import compensate, evened, kerf_at
+from heatcut.slicer.kerf import compensate, evened, kerf_at, least_heat, with_material_left
 from heatcut.slicer.lag import Lag, lead, retraced, trailing
 from heatcut.slicer.models import (
     Check,
     CutPart,
     Cutting,
+    End,
+    PanelInfo,
     Point,
     Ring,
     SliceRequest,
@@ -30,15 +32,22 @@ from heatcut.slicer.models import (
     Slit,
 )
 from heatcut.slicer.outlines import distances
-from heatcut.slicer.parts import Together, panel_infos, region
+from heatcut.slicer.parts import Together, region, turned_panel
+from heatcut.slicer.pins import pins_for, snapped
 from heatcut.slicer.route import NoRoute, Outside, Route, plan_route
 from heatcut.slicer.ruled import Panel
+from heatcut.slicer.slants import Slant
+from heatcut.slicer.thin import TOO_THIN_LENGTH_MM, TOO_THIN_MM, GentleHeat, Thickness, too_thin
 
 PATH_TOLERANCE_MM = 0.01
 """How far the path may be from the exact one when points are left out."""
 MAX_DEVIATION_MM = 0.3
 """More than this between the expected part and its target is worth a warning."""
 _MIN_MOVE_MM = 1e-4
+_HEAT_TOLERANCE_S = 0.05
+"""The heat that went into the wire at any time may be off by this many seconds at full power."""
+_THIN_END = 0.5
+"""The wire comes in from the back if the part is thinner there by this factor."""
 _APPROACH_STEPS = 2
 """Steps of a route from outside the block to the first outline."""
 _MIN_MOVE_WITH_LAG_MM = 0.05
@@ -64,6 +73,8 @@ class _Timed:
     speed_left: Array
     speed_right: Array
     """mm/s on the ends of the part for each move."""
+    heat: Array
+    """Share of the wire power for each move, for thin places."""
     free: Free
     """Moves back through a slot that is there already."""
 
@@ -114,14 +125,19 @@ def _time(
     fastest = np.array([config.horizontal.max_speed.value, config.vertical.max_speed.value] * 2)
     durations = np.maximum(wanted, np.max(np.abs(np.diff(holders, axis=0)) / fastest, axis=1))
 
-    # Leave out points that lie on a straight line, as long as the pace stays the same.
+    # Leave out points that lie on a straight line, as long as pace and power stay the same.
     clock = np.concatenate([[0.0], np.cumsum(durations)])
-    keep = _simplified(np.hstack([holders, clock[:, None] * 0.02]), PATH_TOLERANCE_MM)
+    heated = np.concatenate([[0.0], np.cumsum(durations * (route.heat[1:] + route.heat[:-1]) / 2)])
+    keep = _simplified(
+        np.column_stack([holders, clock * 0.02, heated * PATH_TOLERANCE_MM / _HEAT_TOLERANCE_S]),
+        PATH_TOLERANCE_MM,
+    )
     long_enough = np.ones(len(keep), dtype=bool)
     shortest = _MIN_MOVE_WITH_LAG_MM if lag.delay else _MIN_MOVE_MM
     long_enough[1:] = np.max(np.abs(np.diff(holders[keep], axis=0)), axis=1) > shortest
     keep = keep[long_enough]
     durations = np.diff(clock[keep])
+    heat = np.diff(heated[keep]) / durations
     back = retraced(np.hstack([left, right]))
     steps = [slice(a, b) for a, b in zip(keep, keep[1:], strict=False)]
     free = np.array([bool(back[step].all()) for step in steps])
@@ -131,6 +147,7 @@ def _time(
         # towards the part would cut into it.
         coming_in = np.array([step.stop <= _APPROACH_STEPS for step in steps])
         found = lead(config, lag, (left[keep] + right[keep]) / 2, durations, free, coming_in)
+        heat = heat[found.index[1:] - 1]
         keep, durations, free = keep[found.index], found.durations, found.free
         # Never further out than the travel allows, unless the wire itself has to be there.
         wire = holders[keep]
@@ -151,6 +168,7 @@ def _time(
         durations,
         _lengths(left) / durations,
         _lengths(right) / durations,
+        heat,
         free,
     )
 
@@ -158,7 +176,7 @@ def _time(
 def _powers(cutting: Cutting, timed: _Timed) -> Array:
     mean = (timed.speed_left + timed.speed_right) / 2 / cutting.speed
     share = cutting.power_follows_speed
-    return cutting.power * (1 - share + share * np.clip(mean, 0, 1))
+    return cutting.power * (1 - share + share * np.clip(mean, 0, 1)) * timed.heat
 
 
 def _longest_stop(timed: _Timed, speed: float) -> float:
@@ -172,19 +190,24 @@ def _longest_stop(timed: _Timed, speed: float) -> float:
     return longest
 
 
-def _ways(timed: _Timed, lag: Lag | None) -> Callable[[float], tuple[Array, Array]]:
+def _ways(timed: _Timed, lag: Lag | None) -> Callable[[float], tuple[Array, Array, Array]]:
     """The path of the wire between the left end of the part, 0, and the right one, 1."""
     if lag is None or not lag.delay:
-        return lambda t: (timed.left + (timed.right - timed.left) * t, timed.durations)
+        return lambda t: (
+            timed.left + (timed.right - timed.left) * t,
+            timed.durations,
+            timed.heat,
+        )
     middle = (timed.holders[:, :2] + timed.holders[:, 2:]) / 2
     ahead = middle - (timed.left + timed.right) / 2
     where, clock, bow = trailing(lag, middle, timed.durations, timed.free)
+    heat = timed.heat[np.ceil(where[1:]).astype(int) - 1]
     points = np.arange(len(middle))
 
-    def way(t: float) -> tuple[Array, Array]:
+    def way(t: float) -> tuple[Array, Array, Array]:
         straight = timed.left + (timed.right - timed.left) * t + ahead
         path = np.column_stack([np.interp(where, points, straight[:, k]) for k in (0, 1)])
-        return path - bow * lag.share_at(t), np.diff(clock)
+        return path - bow * lag.share_at(t), np.diff(clock), heat
 
     return way
 
@@ -206,9 +229,9 @@ def expected_deviation(
     worst = 0.0
     ways = _ways(timed, lag)
     for t in (0.0, 0.5, 1.0):
-        path, durations = ways(t)
+        path, durations, heat = ways(t)
         share = evened(_lengths(path), durations * cutting.speed)
-        radius = np.maximum(kerf_at(cutting, share) / 2, 1e-3)
+        radius = np.maximum(kerf_at(cutting, share, heat) / 2, 1e-3)
         lines = shapely.linestrings(np.stack([path[:-1], path[1:]], axis=1))
         gap = shapely.union_all(shapely.buffer(lines, radius, quad_segs=12))
         target = region([ring.at(t) for ring in rings])
@@ -247,6 +270,8 @@ def _bow_fits(
     high = np.array([block.x + block.length - room, block.height - room])
     beyond = (config.wire.span.value - block.width) / 2
     travel = config.vertical
+    heat = least_heat(cutting, config.wire.diameter.value)
+    narrowest = float(kerf_at(cutting, np.ones(1), np.full(1, heat))[0])
 
     def fits(left: Array, right: Array) -> bool:
         way = RingPair(left, right)
@@ -259,11 +284,23 @@ def _bow_fits(
             if z.min() < travel.min_position.value or z.max() > travel.max_position.value:
                 return False
         return all(
-            part.distance(LineString(way.at(t))) > 0.45 * cutting.kerf
+            part.distance(LineString(way.at(t))) > 0.45 * narrowest
             for t, part in zip((0.0, 0.5, 1.0), parts, strict=True)
         )
 
     return fits
+
+
+def _thin_end_at_back(ring: RingPair) -> bool:
+    """Whether the end at high x is much thinner than the one at low x."""
+    outline = region([ring.at(0.5)])
+    low_x, low_z, high_x, high_z = outline.bounds
+
+    def height(share: float) -> float:
+        x = low_x + (high_x - low_x) * share
+        return float(outline.intersection(LineString([(x, low_z), (x, high_z)])).length)
+
+    return height(0.95) < _THIN_END * height(0.05)
 
 
 def _moved(point: Point, by: Array) -> Point:
@@ -279,6 +316,83 @@ def _points(path: Array) -> tuple[Point, ...]:
     return tuple((round(float(x), 5), round(float(z), 5)) for x, z in path)
 
 
+def _on_foam(rings: Sequence[RingPair], y: tuple[float, float], width: float) -> list[RingPair]:
+    """Continue outlines from the ends of the part, at y, to the faces of the block."""
+    part = y[1] - y[0]
+    return [RingPair(r.at(-y[0] / part), r.at((width - y[0]) / part), r.hole) for r in rings]
+
+
+def _lift(panel: Panel, cutting: Cutting, config: MachineConfig) -> float:
+    """How much the part must be raised to keep the wire off the table.
+
+    Beyond a tapered part the wire goes lower than the part itself.
+    """
+    beyond = (config.wire.span.value - panel.width) / 2 / panel.width
+    lowest = min(float(np.min(r.at(t)[:, 1])) for r in panel.rings for t in (-beyond, 1 + beyond))
+    return config.vertical.min_position.value + cutting.kerf + 1 - lowest
+
+
+def smallest_block(request: SliceRequest, panel: Panel, config: MachineConfig) -> Block:
+    """With foam left around the path of the wire, in a good place on the table."""
+    cutting = request.cutting
+    width = request.block.width if request.block else panel.width
+    y = ((width - panel.width) / 2, (width + panel.width) / 2)
+    margin = MIN_WALL_MM + cutting.kerf / 2
+    foam = _on_foam(panel.rings, y, width)
+    low, high = _bounds([side for r in foam for side in (r.left, r.right)])
+    around = np.full(2, margin)
+    if request.corner_bow:
+        anywhere = Bows(request.corner_bow, lambda left, right: True)
+        reach = [compensate(ring, panel.width, cutting, anywhere)[0] for ring in panel.rings]
+        path = _on_foam([ring for ring in reach if ring], y, width)
+        path_low, path_high = _bounds([side for r in path for side in (r.left, r.right)])
+        room = cutting.kerf / 2 + _BOW_WALL_MM + 0.1
+        around = np.maximum(around, np.maximum(low - path_low, path_high - high) + room)
+    lift = _lift(panel, cutting, config)
+    length = math.ceil(high[0] - low[0] + 2 * around[0])
+    # In the middle of the travel, where both towers have the most room to be apart.
+    travel = config.horizontal
+    lowest = math.ceil(CLEARANCE_MM + travel.min_position.value)
+    middle = (travel.min_position.value + travel.max_position.value) / 2
+    return Block(
+        x=snapped(config, max(lowest, round(middle - length / 2)), lowest),
+        length=length,
+        height=math.ceil(high[1] + max(around[1] - low[1], lift) + around[1]),
+        width=width,
+    )
+
+
+def _seen_from_above(panel: Panel) -> tuple[Point, ...]:
+    corners = []
+    for end, slant in ((0, panel.left_slant), (1, panel.right_slant)):
+        points = np.vstack([r.left if end == 0 else r.right for r in panel.rings])
+        middle = (points[:, 1].min() + points[:, 1].max()) / 2
+        for x in (points[:, 0].min(), points[:, 0].max()):
+            y = panel.start + end * panel.width
+            if slant:
+                y = float(slant.y(np.array([x, middle])))
+            corners.append((round(float(x), 2), round(y, 2)))
+    return corners[0], corners[1], corners[3], corners[2]
+
+
+def describe(
+    request: SliceRequest, panels: Sequence[Panel], config: MachineConfig
+) -> tuple[PanelInfo, ...]:
+    upright = request.model_copy(update={"block": None})
+    return tuple(
+        PanelInfo(
+            width=p.width,
+            starts_at=p.start,
+            deviation=p.deviation,
+            block=smallest_block(upright, turned_panel(p, request.placement), config),
+            left_slant=round(p.left_slant.angle, 2) if p.left_slant else 0,
+            right_slant=round(p.right_slant.angle, 2) if p.right_slant else 0,
+            seen_from_above=_seen_from_above(p),
+        )
+        for p in panels
+    )
+
+
 def plan(
     request: SliceRequest,
     panels: Sequence[Panel],
@@ -288,6 +402,7 @@ def plan(
     """Place one panel in its block, find the path of the wire and check everything.
 
     `together` holds all parts if there are several. Then `panels` is only for information.
+    Otherwise the panel is turned as the request asks.
     """
     checks: list[Check] = []
 
@@ -299,46 +414,20 @@ def plan(
                 )
             )
 
-    panel = together.panel if together else panels[request.panel]
+    panel = together.panel if together else turned_panel(panels[request.panel], request.placement)
     cutting = request.cutting
     width = request.block.width if request.block and not together else panel.width
     y = ((width - panel.width) / 2, (width + panel.width) / 2)
 
     def on_foam(rings: Sequence[RingPair]) -> list[RingPair]:
-        return [
-            RingPair(r.at(-y[0] / panel.width), r.at((width - y[0]) / panel.width), r.hole)
-            for r in rings
-        ]
+        return _on_foam(rings, y, width)
 
-    # The smallest block, with foam left around the wire's path.
+    smallest = smallest_block(request, panel, config)
+    block = request.block or smallest
     margin = MIN_WALL_MM + cutting.kerf / 2
     foam = on_foam(panel.rings)
     low, high = _bounds([side for r in foam for side in (r.left, r.right)])
-    around = np.full(2, margin)
-    if request.corner_bow:
-        anywhere = Bows(request.corner_bow, lambda left, right: True)
-        reach = [compensate(ring, panel.width, cutting, anywhere)[0] for ring in panel.rings]
-        path = on_foam([ring for ring in reach if ring])
-        path_low, path_high = _bounds([side for r in path for side in (r.left, r.right)])
-        room = cutting.kerf / 2 + _BOW_WALL_MM + 0.1
-        around = np.maximum(around, np.maximum(low - path_low, path_high - high) + room)
-    # Beyond a tapered part the wire goes lower than the part itself, but not into the table.
-    beyond = (config.wire.span.value - panel.width) / 2 / panel.width
-    lowest = min(float(np.min(r.at(t)[:, 1])) for r in panel.rings for t in (-beyond, 1 + beyond))
-    lift = config.vertical.min_position.value + cutting.kerf + 1 - lowest
-    smallest = Block(
-        x=math.ceil(CLEARANCE_MM + config.horizontal.min_position.value),
-        length=math.ceil(high[0] - low[0] + 2 * around[0]),
-        height=math.ceil(high[1] + max(around[1] - low[1], lift) + around[1]),
-        width=width,
-    )
-    block = request.block
-    if block is None:
-        # In the middle of the travel, where both towers have the most room to be apart.
-        middle = (config.horizontal.min_position.value + config.horizontal.max_position.value) / 2
-        block = smallest.model_copy(
-            update={"x": max(smallest.x, round(middle - smallest.length / 2))}
-        )
+    lift = _lift(panel, cutting, config)
     middle_z = max(block.height / 2 - (low[1] + high[1]) / 2, lift)
     if together:
         shift = np.array([block.x + block.length / 2, block.height / 2])
@@ -359,6 +448,13 @@ def plan(
     )
     if together:
         check("parts", bool(together.problem), together.problem)
+        check(
+            "ends",
+            any(p.panel.left_slant or p.panel.right_slant for p in together.parts),
+            "A part here has a slanted end, which stays square. "
+            "It can only be cut while the part has a block of its own.",
+            level="warning",
+        )
     if widest > width + 1e-6:
         checks.append(
             Check(
@@ -394,6 +490,27 @@ def plan(
         f"The block is {width:.0f} mm wide. "
         f"The wire can cut up to {config.wire.cutting_length.value:.0f} mm.",
     )
+    pins = pins_for(config, block)
+    if config.table.pin_spacing.value and not pins:
+        better = snapped(config, block.x, travel_start(config))
+        check(
+            "pins",
+            True,
+            "No row of pins fits this block. "
+            + (f"One does if it starts at x = {better:g} mm." if better != block.x else ""),
+            level="warning",
+        )
+    if foam_size := request.foam:
+        long, short = max(foam_size.length, foam_size.width), min(foam_size.length, foam_size.width)
+        needs = [f"{block.height:g} mm high"] if block.height > foam_size.height else []
+        if max(block.length, width) > long or min(block.length, width) > short:
+            needs.insert(0, f"{block.length:g} x {width:g} mm")
+        check(
+            "foam",
+            bool(needs),
+            f"The block is {' and '.join(needs)}, which is more than the chosen foam has.",
+            level="warning",
+        )
     travel = config.horizontal
     check(
         "travel",
@@ -423,11 +540,22 @@ def plan(
         level="warning",
     )
 
+    sections = [region([ring.at(t) for ring in rings]) for t in (0.0, 0.5, 1.0)]
+    thickness = Thickness(sections)
+    gentle = GentleHeat(thickness, least_heat(cutting, config.wire.diameter.value))
+    thin = max(too_thin(dense(with_material_left(ring), 1.0), thickness) for ring in rings)
+    check(
+        "thin",
+        thin > TOO_THIN_LENGTH_MM,
+        f"The part is thinner than {TOO_THIN_MM:g} mm over a length of {thin:.0f} mm. Foam that "
+        "thin probably melts through or warps.",
+        level="warning",
+    )
     paths, without_bow = [], 0
     bows = Bows(request.corner_bow, _bow_fits(rings, block, y, panel.width, cutting, config))
     for ring in rings:
         found, missing = compensate(
-            ring, panel.width, cutting, bows if request.corner_bow else None
+            ring, panel.width, cutting, bows if request.corner_bow else None, gentle
         )
         paths.append(found)
         without_bow += missing
@@ -456,12 +584,21 @@ def plan(
         if wish.hole in kept and rings[wish.hole].hole
     }
     remaining = [path for path in paths if path]
+    # The thin end is set free last, so it does not hang loose while the rest is cut.
+    outer = [ring for ring in rings if not ring.hole]
+    from_back = (
+        len(outer) == 1
+        and outside.back <= config.horizontal.max_position.value
+        and _thin_end_at_back(outer[0])
+    )
     try:
         route = plan_route(
             remaining,
             outside,
             _moved(request.entry, middle_left) if request.entry else None,
             starts,
+            request.first_side,
+            from_back,
         )
     except NoRoute as error:
         checks.append(Check(id="route", level="error", text=str(error)))
@@ -535,14 +672,20 @@ def plan(
 
     clock = np.concatenate([[0.0], np.cumsum(timed.durations)])
     heat_time = config.heater.reheat_time.value
-    infos = panel_infos(panels)
+    infos = describe(request, panels, config)
     order = {"error": 0, "warning": 1, "ok": 2}
     return SliceResult(
         checks=tuple(sorted(checks, key=lambda c: order[c.level])),
         panels=infos,
         panel=request.panel,
         block=block,
+        upright_block=block,
         smallest_block=smallest,
+        pins=pins,
+        ends=(
+            _end(panel.left_slant, panel, shift, y[0]),
+            _end(panel.right_slant, panel, shift, y[0]),
+        ),
         part_left_y=y[0],
         part_width=panel.width,
         target=tuple(
@@ -589,6 +732,19 @@ def plan(
     )
 
 
+def travel_start(config: MachineConfig) -> float:
+    """The lowest x at which a block may begin."""
+    return config.horizontal.min_position.value + CLEARANCE_MM
+
+
+def _end(slant: Slant | None, panel: Panel, shift: Array, part_left: float) -> End | None:
+    """The slanted end as seen from the left foam face."""
+    if slant is None:
+        return None
+    moved = slant.moved(float(shift[0]), float(shift[1]))
+    return End(offset=moved.offset - panel.start + part_left, by_x=moved.by_x, by_z=moved.by_z)
+
+
 def to_job(request: SliceRequest, result: SliceResult) -> Job:
     """What the machine controller takes. Its `spec` is the request with the block filled in."""
     failed = [check.text for check in result.checks if check.level == "error"]
@@ -602,11 +758,12 @@ def to_job(request: SliceRequest, result: SliceResult) -> Job:
         )
     )
     return Job(
-        spec=request.model_copy(update={"block": result.block}),
+        spec=request.model_copy(update={"block": result.upright_block}),
         left_face=result.path_left,
         right_face=result.path_right,
         start=positions[0],
         cuts=cuts,
         safe_z=result.safe_z,
         heat_time=result.heat_time,
+        turned_block=result.block if request.cut == "ends" else None,
     )

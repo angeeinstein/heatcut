@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Job, JobSpec } from './api';
 import { post } from './api';
+import { placing } from './Blocks';
 import { Dialog, duration } from './parts';
 import { go, run, useStore } from './store';
 
@@ -30,7 +31,7 @@ export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => voi
     return () => { current = false; };
   }, [spec, state, position]);
 
-  const { block } = spec;
+  const block = job?.block ?? spec.block;
   const wait = action !== null ? `Wait until “${action}” has ended.` : reasonNotReady(state);
   const start = async () => {
     setStarting(true);
@@ -43,10 +44,9 @@ export function CutDialog({ spec, project, onClose }: Cut & { onClose: () => voi
   return (
     <Dialog title={`Cut ${spec.name}`} onClose={onClose}>
       {simulated ? <p>The simulator puts a block of {block.length} × {block.width} × {block.height} mm on its table and cuts it.</p> : <p>
-        Place the block on the table from x = {block.x} to {block.x + block.length} mm, centred between the towers.
-        It must be {block.width} mm wide and {block.height} mm high. The towers will move, and the wire gets hot.
+        {job && placing(job)} It must be {block.length} mm long, {block.width} mm wide and {block.height} mm high. The towers will move, and the wire gets hot.
       </p>}
-      <p className="mut n">{spec.cutting.speed} mm/s at {spec.cutting.power} W{job && `, about ${duration(job.cutting_time)}`}{job && job.panels.length > 1 && `. This is panel ${spec.panel + 1} of ${job.panels.length}.`}</p>
+      <p className="mut n">{spec.cutting.speed} mm/s at {spec.cutting.power} W{job && `, about ${duration(job.cutting_time)}`}{job && job.panels.length > 1 && `. This is piece ${spec.panel + 1} of ${job.panels.length}.`}</p>
       {(problem ?? wait) && <p className="er" role="alert">{problem ?? wait}</p>}
       {!simulated && <label className="row" style={{ minHeight: 40, cursor: 'pointer' }}>
         <input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />

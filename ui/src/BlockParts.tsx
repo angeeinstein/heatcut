@@ -42,7 +42,7 @@ export function PartsPanel({ spec, source, active, busy, onActive, onWork, onRem
   const [spacing, setSpacing] = useState(5);
   const parts = partsOf(spec, source);
   const add = (part: BlockPart) => onWork(
-    () => arrange({ ...spec, others: [...(spec.others ?? []), part] }, { parts: [parts.length], may_turn: false, spacing: 5 }), parts.length,
+    () => arrange({ ...spec, cut: 'shape', others: [...(spec.others ?? []), part] }, { parts: [parts.length], may_turn: false, spacing: 5 }), parts.length,
   );
   const copy = () => parts[active]!;
   const mirrored = (): BlockPart => {

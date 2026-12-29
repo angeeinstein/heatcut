@@ -13,12 +13,13 @@ from dataclasses import dataclass, field
 import numpy as np
 from shapely.geometry import LineString, Polygon
 
-from heatcut.slicer.contours import Array, Indices, RingPair
-from heatcut.slicer.models import Point
+from heatcut.slicer.contours import Array, Indices, RingPair, dense
+from heatcut.slicer.models import FirstSide, Point
 
 _CANDIDATES = 200
 _SPACING_MM = 1.0
 _APPROACH_MM = 6.0
+_UPRIGHT_MM = 0.05
 
 
 class NoRoute(ValueError):
@@ -71,6 +72,8 @@ class Route:
     """The cuts between outlines."""
     approach: RingPair
     """From outside the block to the first outline."""
+    heat: Array
+    """Share of the wire power at each point."""
 
 
 def _some(n: int) -> Indices:
@@ -96,30 +99,31 @@ def _connections(a: RingPair, b: RingPair) -> list[tuple[float, int, int]]:
     return sorted(options)
 
 
-def _dense(ring: RingPair) -> RingPair:
-    """Points at short distances, so that connections can start anywhere on a straight edge."""
-    ends = [np.vstack([side, side[:1]]) for side in (ring.left, ring.right)]
-    way = np.maximum(*(np.hypot(*np.diff(side, axis=0).T) for side in ends))
-    index = np.concatenate(
-        [i + np.arange(n) / n for i, n in enumerate(np.ceil(way / _SPACING_MM).clip(1).astype(int))]
-    )
-    whole = np.arange(len(way) + 1)
-    left, right = (
-        np.column_stack([np.interp(index, whole, side[:, k]) for k in (0, 1)]) for side in ends
-    )
-    if ring.bow is None:
-        return RingPair(left, right, ring.hole)
-    # Between two points of a bow there is only bow.
-    before = np.floor(index).astype(int)
-    whole_bow = np.append(ring.bow, ring.bow[0])
-    bow = whole_bow[before] | ((index > before) & whole_bow[before + 1])
-    return RingPair(left, right, ring.hole, bow)
-
-
 def _closest(ring: RingPair, point: Point) -> tuple[float, int]:
     beside = ring.beside_part
     distance = np.hypot(*(ring.left[beside] - point).T)
     return float(np.min(distance)), int(beside[np.argmin(distance)])
+
+
+def _direction(ring: RingPair, entry: int, first_side: FirstSide) -> int:
+    """1 to go around with the material on the left, -1 for the other way.
+
+    From where the wire comes in, one way cuts the top of the part before its underside and the
+    other way the underside first. A hole has no such order that matters.
+    """
+    if ring.hole:
+        return 1
+    middle = np.roll(ring.at(0.5), -entry, axis=0)
+    along = np.roll(middle[:, 0], -1) - middle[:, 0]
+    # With the material on the left, the top is cut towards low x.
+    top, underside = np.clip(-along, 0, None), np.clip(along, 0, None)
+    when = np.arange(len(along))
+    earlier = np.sum(top * when) / max(np.sum(top), 1e-9) - np.sum(underside * when) / max(
+        np.sum(underside), 1e-9
+    )
+    if abs(earlier) < 0.02 * len(along):
+        return 1  # it begins in the middle of a side, so both ways are alike
+    return 1 if (earlier < 0) == (first_side != "underside") else -1
 
 
 def plan_route(
@@ -127,13 +131,17 @@ def plan_route(
     outside: Outside,
     entry: Point | None = None,
     starts: Mapping[int, Point] | None = None,
+    first_side: FirstSide = "auto",
+    from_back: bool = False,
 ) -> Route:
     """The wire comes in from the front at the lowest x, or else near `entry`.
+
+    With `from_back` it comes in from the back at the highest x, if there is no `entry`.
 
     `starts` says for some rings near which point of another ring the cut to them begins. Both
     are places on the left end.
     """
-    rings = [_dense(ring) for ring in rings]
+    rings = [dense(ring, _SPACING_MM) for ring in rings]
     # Both sides of each line, so that a connection may touch the outline it starts from.
     borders = [
         [
@@ -159,9 +167,16 @@ def plan_route(
         )
 
     if entry is None:
-        first = min(range(len(rings)), key=lambda i: float(np.min(rings[i].at(0.5)[:, 0])))
-        at = int(np.argmin(rings[first].at(0.5)[:, 0]))
-        approach = outside.ways(rings[first].left[at], rings[first].right[at])[0]
+        sign = -1 if from_back else 1
+        first = min(range(len(rings)), key=lambda i: float(np.min(sign * rings[i].at(0.5)[:, 0])))
+        # On an upright end, begin at the edge of the side that is cut first. The wire then goes
+        # straight on instead of turning at once, while it still trails behind.
+        middle = rings[first].at(0.5)
+        ahead = sign * middle[:, 0]
+        upright = np.flatnonzero(ahead < np.min(ahead) + _UPRIGHT_MM)
+        up = -1 if first_side == "underside" else 1
+        at = int(upright[np.argmax(up * middle[upright, 1])])
+        approach = outside.ways(rings[first].left[at], rings[first].right[at])[int(from_back)]
     else:
         first = min(range(len(rings)), key=lambda i: _closest(rings[i], entry)[0])
         at = _closest(rings[first], entry)[1]
@@ -227,21 +242,27 @@ def plan_route(
 
     left: list[Array] = []
     right: list[Array] = []
+    heat: list[float] = []
 
     def walk(node: _Node) -> None:
         ring = rings[node.ring]
         n = len(ring.left)
-        for step in range(n + 1):
-            i = (node.entry + step) % n
+        way = _direction(ring, node.entry, first_side)
+
+        def go_to(i: int) -> None:
             left.append(ring.left[i])
             right.append(ring.right[i])
+            heat.append(1.0 if ring.heat is None else float(ring.heat[i]))
+
+        for step in range(n + 1):
+            i = (node.entry + way * step) % n
+            go_to(i)
             if step == n:
                 break
             for at, child in node.children:
                 if at == i:
                     walk(child)
-                    left.append(ring.left[i])
-                    right.append(ring.right[i])
+                    go_to(i)
 
     walk(root)
     # Both ends arrive together. Otherwise the one with the shorter way would creep towards the
@@ -251,4 +272,11 @@ def plan_route(
         length = float(np.hypot(*(way[1] - way[0])))
         near = way[1] + (way[0] - way[1]) * min(1.0, _APPROACH_MM / max(length, 1e-9))
         ways_in.append(np.vstack([way[0], near, np.array(path), near, way[0]]))
-    return Route(ways_in[0], ways_in[1], sum(ring.hole for ring in rings), tuple(joints), approach)
+    return Route(
+        ways_in[0],
+        ways_in[1],
+        sum(ring.hole for ring in rings),
+        tuple(joints),
+        approach,
+        np.array([1.0, heat[0], *heat, heat[-1], 1.0]),
+    )

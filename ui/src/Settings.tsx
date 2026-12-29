@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  mdiArrowAll, mdiArrowLeft, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiLockOutline, mdiPlus,
+  mdiArrowAll, mdiArrowLeft, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiDotsGrid, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiLockOutline, mdiPlus,
   mdiThemeLightDark, mdiUpdate,
 } from '@mdi/js';
 import { ActionDialog } from './ActionDialog';
@@ -22,6 +22,7 @@ const SECTIONS: Record<string, [string, string, string, () => React.ReactNode]> 
   ],
   homing: ['Homing', mdiCrosshairsGps, 'How the towers find their zero position.', () => <Values filter={(path) => HOMING.test(path)} />],
   wire: ['Wire and heater', mdiFlash, 'The wire and the supply that heats it.', () => <Values filter={(path) => /^(wire|heater)\./.test(path)} />],
+  table: ['Table', mdiDotsGrid, 'Holes for pins that foam is pushed against. With a distance of 0, HeatCut only gives the place in mm.', () => <Values filter={(path) => path.startsWith('table.')} />],
   actions: ['Quick actions', mdiGestureTapButton, 'The buttons on the Dashboard.', () => <Actions />],
   software: ['Software update', mdiUpdate, 'New versions of HeatCut.', () => <Software />],
   pin: ['Admin PIN', mdiLockOutline, 'Everybody can look at the settings. Changing them needs this PIN, and so do materials, quick actions and updates.', () => <AdminPin />],
@@ -108,6 +109,8 @@ const NAMES: Record<string, string> = {
   homing_latch_speed: 'Slow homing speed', homing_backoff: 'Distance to back off',
   'wire.span': 'Wire span', 'wire.cutting_length': 'Widest block', 'wire.diameter': 'Wire diameter',
   'wire.resistance': 'Wire resistance', 'wire.max_extension': 'Allowed wire stretch',
+  'table.pin_spacing': 'Distance between the holes', 'table.first_pin_x': 'First hole, along the travel',
+  'table.first_pin_y': 'First hole, from the left end of the wire', 'table.pin_diameter': 'Pin diameter',
   'heater.max_voltage': 'Highest voltage', 'heater.max_current': 'Highest current', 'heater.max_power': 'Highest power',
   'heater.link_timeout': 'Heat off without a connection after', 'heater.max_stationary_hot': 'Heat off while standing still after',
   'heater.pause_power_fraction': 'Part of the power kept during a pause', 'heater.reheat_time': 'Time to heat the wire',

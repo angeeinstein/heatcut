@@ -16,6 +16,8 @@ from heatcut.jobs import JobError
 from heatcut.slicer.contours import Array, Indices
 
 MESH_TOLERANCE_MM = 0.02
+_LONG_PART_TOLERANCE_MM = 0.05
+"""Up to this for parts over 0.8 m, whose fine mesh would take a minute."""
 _MESH_ANGLE = 0.2
 _PREVIEW_TOLERANCE_MM = 0.3
 _PREVIEW_ANGLE = 0.35
@@ -90,7 +92,9 @@ def _mesh(shape: object, name: str) -> Solid:
     BRepMesh_IncrementalMesh(shape, _PREVIEW_TOLERANCE_MM, False, _PREVIEW_ANGLE, True)
     preview_points, preview_triangles = _triangles(shape)
     BRepTools.Clean_s(shape)
-    BRepMesh_IncrementalMesh(shape, MESH_TOLERANCE_MM, False, _MESH_ANGLE, True)
+    size = float(np.ptp(preview_points, axis=0).max()) if len(preview_points) else 0.0
+    tolerance = min(_LONG_PART_TOLERANCE_MM, max(MESH_TOLERANCE_MM, size / 40000))
+    BRepMesh_IncrementalMesh(shape, tolerance, False, _MESH_ANGLE, True)
     raw, triangles = _triangles(shape)
     if not len(triangles):
         raise JobError(f"The body {name} has no surface.")

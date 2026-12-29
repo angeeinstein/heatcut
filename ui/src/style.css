@@ -200,6 +200,10 @@ fieldset:disabled{opacity:.55}
 .pin .dots .on{background:var(--ac);border-color:var(--ac)}
 .pin .keys{display:grid;grid-template-columns:repeat(3,72px);gap:8px}
 .pin .keys .btn{height:52px;padding:0;font-size:18px!important}
+.dialog.sheet{width:min(820px,calc(100vw - 24px))}
+@media print{body:has(.sheet[open]) .hc{visibility:hidden;height:0;overflow:hidden}
+.dialog.sheet{visibility:visible;position:absolute;inset:0;margin:0;width:100%;max-width:none;max-height:none;box-shadow:none;background:#fff;color:#000;--p:#fff;--h:#fff;--t:#000;--m:#444;--l:#bbb;--fm:#d5dce0}
+.dialog.sheet .noprint,.dialog.sheet .ph .ib{display:none}}
 .files{max-height:min(420px,50dvh);overflow:auto;border-bottom:1px solid var(--l)}
 .files .li{min-height:56px}
 .files .li:disabled{cursor:progress}

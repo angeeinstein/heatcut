@@ -19,12 +19,13 @@ from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeBox,
     BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakeHalfSpace,
     BRepPrimAPI_MakePrism,
     BRepPrimAPI_MakeSphere,
 )
 from OCP.collections import HArray1_gp_Pnt
 from OCP.GeomAPI import GeomAPI_Interpolate
-from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.IFSelect import IFSelect_ReturnStatus
 from OCP.STEPControl import STEPControl_StepModelType, STEPControl_Writer
 
@@ -139,6 +140,37 @@ def letter() -> Any:
     return extrude(polygon([*h, (20, 60), (20, 100), (0, 100)]), 200)
 
 
+def sawn(shape: Any, y: float, across: float, up: float, side: int) -> Any:
+    """Cut off everything beyond the plane y + across * x + up * z on one side (-1 or 1)."""
+    plane = gp_Pln(gp_Pnt(0, y, 0), gp_Dir(-across, 1, -up))
+    face = BRepBuilderAPI_MakeFace(plane).Face()
+    waste = BRepPrimAPI_MakeHalfSpace(face, gp_Pnt(0, y + side * 1000, 0)).Solid()
+    return BRepAlgoAPI_Cut(shape, waste).Shape()
+
+
+def slanted_box() -> Any:
+    """Left end slanted from above, right end leaning."""
+    return sawn(sawn(box(), 0, 0.2, 0, -1), WIDTH, 0, -0.6, 1)
+
+
+def slanted_wing() -> Any:
+    """A tapered wing whose tip is slanted both ways."""
+    return sawn(tapered_wing(), WIDTH - 40, 0.15, 0.3, 1)
+
+
+def steep_box() -> Any:
+    """Slanted by 45 degrees seen from above, which is more than the wire can be turned."""
+    return sawn(box(), 0, 1, 0, -1)
+
+
+def long_wing() -> Any:
+    return loft(airfoil("2412", 240), airfoil("2412", 150, 2400, nose=-40))
+
+
+def long_slanted_wing() -> Any:
+    return sawn(long_wing(), 2380, 0.1, 0, 1)
+
+
 def sphere() -> Any:
     return BRepPrimAPI_MakeSphere(80.0).Shape()
 
@@ -156,6 +188,11 @@ PARTS: dict[str, Callable[[], Any]] = {
         square_to_round,
         cone,
         letter,
+        slanted_box,
+        slanted_wing,
+        steep_box,
+        long_wing,
+        long_slanted_wing,
         sphere,
     )
 }

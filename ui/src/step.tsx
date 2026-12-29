@@ -1,17 +1,20 @@
 // Opening STEP files and drawings.
 import { mdiFileUploadOutline } from '@mdi/js';
-import type { Block, Job, JobSpec, Shape, StepFile, StepShape } from './api';
-import { CORNER_BOW, newId, post, put } from './api';
+import type { Block, FoamSize, Job, JobSpec, Shape, StepFile, StepShape } from './api';
+import { CORNER_BOW, LESS_IF_THIN, newId, post, put } from './api';
 import { pickFile } from './files';
 import { Icon, sketch } from './parts';
 import { readDrawing } from './BlockParts';
 import { go, showError, useStore } from './store';
 
-const up = (value: number, step: number) => Math.ceil(value / step - 1e-9) * step;
+const up = (value: number, step: number) => Number((Math.ceil(value / step - 1e-9) * step).toFixed(3));
 
 /** A block with a little more foam than needed, in sizes that are easy to cut. */
-export const roomy = (smallest: Block, x: number): Block => ({
-  x, length: up(smallest.length, 10), height: up(smallest.height, 10), width: Math.round(smallest.width * 10) / 10,
+export const roomy = (smallest: Block, x: number, foam?: FoamSize | null): Block => ({
+  // The smallest block already lies against pins, if the table has any.
+  x: useStore.getState().info?.params['table.pin_spacing']?.value ? smallest.x : x,
+  length: up(smallest.length, 10), width: up(smallest.width - 1e-3, 0.1),
+  height: foam && foam.height >= smallest.height ? foam.height : up(smallest.height, 10),
 });
 
 /** Plenty of foam, to find out how much a flat shape needs. The width is a usual thickness for letters. */
@@ -45,7 +48,7 @@ export async function openFile(file: File): Promise<void> {
       name: file.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Part',
       shape,
       panel: 0, placement: { x: 0, z: 0 },
-      cutting: { speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0 }, corner_bow: CORNER_BOW,
+      cutting: { speed: material?.speed ?? 2.5, power: material?.power ?? 33, kerf: material?.kerf ?? 0, less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
     } satisfies Omit<JobSpec, 'block'>;
     // Without an answer the part cannot be cut like this. Prepare then shows why and what can be changed.
     const job = await post<Job>('/job/preview', { ...base, block: flat ? FLAT_ROOM : null }).catch(() => null);

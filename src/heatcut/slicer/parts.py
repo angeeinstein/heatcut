@@ -20,6 +20,7 @@ from heatcut.jobs import Circle, Rectangle
 from heatcut.slicer.contours import Array, RingPair
 from heatcut.slicer.models import CutPart, Outline, PanelInfo, Placement, Ring, SliceShape, Text
 from heatcut.slicer.ruled import Panel
+from heatcut.slicer.slants import Slant
 
 CLOSEST_MM = 0.5
 """Foam that must remain between the melted gaps of two parts."""
@@ -50,7 +51,19 @@ def turned_panel(panel: Panel, placement: Placement) -> Panel:
     for ring in panel.rings:
         left, right = (ring.right, ring.left) if placement.flip else (ring.left, ring.right)
         rings.append(RingPair(left @ turn, right @ turn, ring.hole))
-    return Panel(panel.start, panel.width, rings, panel.deviation)
+    first, last = panel.left_slant, panel.right_slant
+    if placement.flip:
+        first, last = last, first
+
+    def turned(slant: Slant | None) -> Slant | None:
+        if slant is None:
+            return None
+        by_x, by_z = turn.T @ [slant.by_x, slant.by_z]
+        if placement.flip:
+            return Slant(2 * panel.start + panel.width - slant.offset, -by_x, -by_z)
+        return Slant(slant.offset, by_x, by_z)
+
+    return Panel(panel.start, panel.width, rings, panel.deviation, turned(first), turned(last))
 
 
 def panel_infos(panels: Sequence[Panel]) -> tuple[PanelInfo, ...]:

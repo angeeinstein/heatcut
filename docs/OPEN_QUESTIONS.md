@@ -30,6 +30,10 @@ here. A test keeps both in step.
 | `heater.max_stationary_hot` | 5 s | Test cuts |
 | `heater.pause_power_fraction` | 0 (off) | Owner's view on pausing, then test cuts |
 | `heater.reheat_time` | 3 s | Test cuts |
+| `table.pin_spacing` | 0 mm (no pins) | Pattern of the holes, once the table has them |
+| `table.first_pin_x` | 50 mm | The same |
+| `table.first_pin_y` | 90 mm | The same |
+| `table.pin_diameter` | 8 mm | The same |
 
 ## Not tied to one value
 
@@ -67,3 +71,8 @@ EPS:
 - How wide the melted gap is for each foam, at which speed and power, and how it grows when the
   wire is slower. The slicer uses the value of the material and an exponent of 0.78 until test
   cuts give better ones.
+- Whether cutting the top first, and 20 % less power below 10 mm of thickness, really keep thin
+  parts straighter. Cut the same wing in both orders, with and without less power, and compare.
+- How the gap narrows with less power. The slicer uses an exponent of 1.9 until test cuts give a
+  better one.
+- How thin foam may be before it melts through. The slicer warns below 1.5 mm.
