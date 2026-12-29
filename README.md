@@ -34,11 +34,14 @@ In the checkout (`~/heatcut`):
 
 | Command | What it does |
 |---|---|
-| `./heatcut update` | Get the newest version and apply it, like the update button in HeatCut |
+| `./heatcut update` | Get the newest version and apply it, like Install update in HeatCut |
 | `./heatcut apply` | Repair: apply this version again (safe at any time) |
 | `./heatcut rollback` | Back to the version before the last update |
 | `./heatcut info` | Address, version and state |
 | `./heatcut logs [app\|update]` | Logs |
+
+The same is in HeatCut under Settings, Software update: it looks for a new version, lists what
+changed, and shows the progress and the full log while it installs.
 
 Updates restart HeatCut, so they are refused while a job runs. Settings and jobs are in
 `/var/lib/heatcut` and are never touched by an update. Settings of the machine itself, such as the
@@ -82,7 +85,8 @@ simulator's own view (Settings > Connection > Open in a new tab) can speed up ti
 | `HEATCUT_DATA_DIR` | `data/` in the repository | Settings, projects, their STEP files, materials, quick actions, history of cuts and changed machine values |
 | `HEATCUT_UI_DIR` | `ui/dist` in the repository | Built browser interface |
 | `HEATCUT_MACHINE_CONFIG` | built-in `machine.toml` | Default machine values; changes made in the settings are kept in the data directory |
-| `HEATCUT_UPDATE_STATUS` | not set | Set by the installer; shows the update button |
+| `HEATCUT_UPDATE_STATUS` | not set | Set by the installer; turns on updates in the settings |
+| `HEATCUT_COMMIT`, `HEATCUT_COMMIT_DATE`, `HEATCUT_BRANCH` | not set | Set by the installer; the installed version |
 
 ## Development
 
@@ -104,7 +108,7 @@ uv run ruff check
 - `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
 - `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
-- `install.sh`, `heatcut`, `ansible/`: installer and updates; check changes with `shellcheck install.sh heatcut`
+- `install.sh`, `heatcut`, `ansible/`, `tools/update_job.py`: installer and updates; check changes with `shellcheck install.sh heatcut`
   and `ansible-lint -c ansible/ansible-lint.yml ansible/site.yml`
 - `ui/`: browser interface; `npm run dev` there reloads on every change
 - [Decisions](docs/DECISIONS.md) and [open questions](docs/OPEN_QUESTIONS.md)

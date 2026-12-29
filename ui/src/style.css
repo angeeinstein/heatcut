@@ -139,3 +139,8 @@ textarea.box{width:100%;min-height:130px;resize:vertical;border:1px solid var(--
 @media(max-width:900px){.view3d{height:300px}}
 .hc .fd input:focus-visible,.hc .fd select:focus-visible{outline:0}
 @media(max-width:900px){.tbl td{white-space:nowrap}}
+.log{margin:0;padding:10px 16px;height:320px;overflow:auto;border-top:1px solid var(--l);background:var(--bg);font-family:"Roboto Mono",monospace;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.hc progress{display:block;width:100%;height:6px;accent-color:var(--ac)}
+.changes{list-style:none;max-height:260px;overflow:auto;border-top:1px solid var(--l)}
+.changes li{display:flex;gap:16px;padding:7px 16px}
+.changes li+li{border-top:1px solid var(--l)}

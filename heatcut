@@ -213,6 +213,11 @@ playbook() { # <tags> [ansible-playbook arguments...]
     sudo -n true 2>/dev/null || sudo -v || die "sudo is needed to change system settings"
     args+=(--become)
   fi
+  if [[ "${HC_UPDATE_JOB:-}" == 1 ]]; then
+    # For the progress that HeatCut shows (tools/update_job.py).
+    say "Steps: $(cd "$ROOT" && PYTHONWARNINGS=ignore "$VENV/bin/ansible-playbook" ansible/site.yml "${args[@]}" \
+      --list-tasks | grep -c '^      ')"
+  fi
   # Python warnings about the libraries inside Ansible are of no use here.
   (cd "$ROOT" && PYTHONWARNINGS=ignore "$VENV/bin/ansible-playbook" ansible/site.yml "${args[@]}" "$@")
 }
@@ -247,7 +252,7 @@ cmd_update() {
     fi
     git_admin merge --ff-only --quiet "origin/$branch" ||
       die "the checkout has local changes or commits that are not on origin/$branch; see git status in $ROOT"
-  elif [[ "${HC_REQUIRE_FETCH:-}" == 1 ]]; then
+  elif [[ "${HC_UPDATE_JOB:-}" == 1 ]]; then
     die "The newest version could not be downloaded. Check the internet connection."
   else
     echo "Could not get updates (offline, or the branch $branch is gone). Repairing with the current version."
@@ -292,54 +297,22 @@ TEXT
 }
 
 # ---- Updates started in HeatCut -----------------------------------------------------------------
-#
-# HeatCut has no root rights. It creates a request file; heatcut-update.path notices it and
-# starts heatcut-update.service, which runs this as root. HeatCut reads the progress from
-# STATUS, which only root can write.
-REQUEST=/var/lib/heatcut/update/request
-STATUS=/run/heatcut-update/status.json
 
-write_status() { # <running|done|failed> <message> <from> <to>
-  python3 -c '
-import json, os, sys, time
-path, state, message, before, after = sys.argv[1:]
-finished = None if state == "running" else int(time.time())
-status = {"state": state, "message": message, "from": before or None, "to": after or None,
-          "finished_at": finished}
-with open(path + ".new", "w") as file:
-    json.dump(status, file)
-os.replace(path + ".new", path)' "$STATUS" "$@"
+# The commits after the given one that ./heatcut update would install, for tools/update_job.py.
+cmd_changes() { # COMMIT
+  check_account
+  local branch
+  branch="$(tracked_branch)"
+  as_admin env GIT_TERMINAL_PROMPT=0 timeout 60 \
+    git -C "$ROOT" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+    die "Could not look for updates. Check the internet connection."
+  git_admin --no-pager log --format='%H%x1f%cI%x1f%s' "$1..origin/$branch"
 }
 
-cmd_update_job() {
+# Run by heatcut-update.service, when HeatCut asks for it.
+cmd_update_job() { # [ended]
   ((EUID == 0)) || die "update-job is run by heatcut-update.service; use ./heatcut update"
-  # The request only starts the update; nothing in it is read. HeatCut owns that folder and
-  # could swap things in it for links, so it is deleted as HeatCut's account, not as root.
-  runuser -u heatcut -- rm -rf -- "$REQUEST"
-  local before after log message
-  before="$(git_admin rev-parse HEAD)"
-  write_status running "The update is running." "$before" ""
-  log="$(mktemp)"
-  if HC_REQUIRE_FETCH=1 "$ROOT/heatcut" update 2>&1 | tee "$log"; then
-    after="$(git_admin rev-parse HEAD)"
-    message="Updated to version ${after:0:7}."
-    [[ "$before" != "$after" ]] || message="This is already the newest version."
-    write_status "done" "$message" "$before" "$after"
-    rm -f "$log"
-  else
-    # The reason, where ./heatcut or the playbook gave one ("heatcut: ...").
-    message="$(grep -o 'heatcut: [A-Z].*' "$log" | tail -n 1 | sed 's/^heatcut: //' || true)"
-    write_status failed "${message:-The update failed. Details: ./heatcut logs update}" "$before" "$(git_admin rev-parse HEAD)"
-    rm -f "$log"
-    exit 1
-  fi
-}
-
-# Runs whenever the update service ends: a killed update must not look as if it still runs.
-cmd_update_job_ended() {
-  if grep -q '"state": "running"' "$STATUS" 2>/dev/null; then
-    write_status failed "The update was interrupted. Start it again." "" ""
-  fi
+  exec /usr/bin/python3 -I "$ROOT/tools/update_job.py" "$@"
 }
 
 # ---- Information --------------------------------------------------------------------------------
@@ -423,7 +396,8 @@ main() {
     # Used by the playbook and the update service.
     check-idle) refuse_during_job ;;
     update-job) cmd_update_job ;;
-    update-job-ended) cmd_update_job_ended ;;
+    update-job-ended) cmd_update_job ended ;;
+    changes) cmd_changes "$@" ;;
     "") cmd_menu ;;
     -h | --help | help) usage ;;
     *) usage >&2; exit 2 ;;

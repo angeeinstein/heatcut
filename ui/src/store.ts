@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Axis, Job, Jog, Library, MachineInfo, StateMessage } from './api';
+import type { Axis, Job, Jog, Library, MachineInfo, StateMessage, UpdateStatus } from './api';
 import { get as fetchJson, post } from './api';
 
 export type Theme = 'dark' | 'light';
@@ -8,6 +8,7 @@ export interface ConsoleLine { id: number; time: number; kind: 'sent' | 'answer'
 interface Store {
   online: boolean; // connected to HeatCut itself, not to the machine
   live: StateMessage | null;
+  update: UpdateStatus | null; // kept while HeatCut restarts during an update
   info: MachineInfo | null;
   library: Library | null;
   job: Job | null; // the last started cut
@@ -30,6 +31,7 @@ const page = () => location.hash.replace(/^#\/?/, '') || 'dashboard';
 export const useStore = create<Store>(() => ({
   online: false,
   live: null,
+  update: null,
   info: null,
   library: null,
   job: null,
@@ -119,7 +121,11 @@ function loadAgain(): void {
 }
 
 function receive(live: StateMessage): void {
-  const before = read().live;
+  const { live: before, update } = read();
+  if (update && live.update && update.installed.commit !== live.update.installed.commit) {
+    location.reload(); // the interface was updated too
+    return;
+  }
   if (live.revision !== revision) {
     revision = live.revision;
     loadAgain();
@@ -136,6 +142,7 @@ function receive(live: StateMessage): void {
   const now = Date.now() / 1000;
   set((s) => ({
     live,
+    update: live.update,
     online: true,
     finished: s.finished || (!live.job && !!before?.job),
     heat: [...s.heat.filter((h) => h.time > now - 60), { time: now, power: live.machine?.heater.commanded_power ?? 0 }],

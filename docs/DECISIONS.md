@@ -99,6 +99,14 @@ HeatCut has no root rights. It only creates a request file; a systemd path unit 
 update as root in a service of its own, which survives the restart of HeatCut. This replaces the
 root agent of the other projects, because updating is the only thing HeatCut needs root for.
 
+## 2026-12-29: Update progress, log and check, like windtunnel-controller
+
+Owner's request. `tools/update_job.py` runs the installer for HeatCut and writes the step, the full
+output and the result to `/run/heatcut-update`, which HeatCut only reads. Steps are the tasks of the
+playbook, so the bar shows how many are done, not how much time is left. Looking for updates is a
+second request file for the same service, because the checkout does not belong to HeatCut's account.
+It compares with the version that runs, not with the checkout, which is newer after a failed update.
+
 ## 2026-12-29: The interface follows Mainsail
 
 Owner's decision, after two other drafts: dark by default, a dashboard for control, a place for

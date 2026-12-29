@@ -19,7 +19,21 @@ export interface Machine {
 
 export interface LogEvent { id: number; time: number; level: 'info' | 'warning' | 'error'; text: string }
 
-export interface UpdateStatus { state: 'idle' | 'requested' | 'running' | 'done' | 'failed'; message: string }
+type JobState = 'idle' | 'requested' | 'running' | 'done' | 'failed';
+export interface UpdateStatus {
+  state: JobState;
+  message: string;
+  step: string;
+  step_number: number;
+  step_count: number; // 0: not known yet
+  started_at: number | null;
+  elapsed: number;
+  installed: { commit: string; date: string; branch: string };
+  check: { state: JobState; message: string; checked_at: number | null; count: number };
+}
+/** The newest changes that are not installed yet, newest first. */
+export interface UpdateCheck { commits: { commit: string; date: string; subject: string }[] }
+export interface LogPart { run: number | null; offset: number; text: string }
 
 export interface StateMessage {
   type: 'state';
