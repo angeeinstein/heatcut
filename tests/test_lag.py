@@ -89,7 +89,7 @@ def test_correction_keeps_the_shape(shape: dict[str, Any], machine: MachineConfi
             # Blunt, because no hot wire keeps the last tenths of a sharp trailing edge.
             border = shapely.segmentize(target.buffer(-0.3).buffer(0.3).exterior, 0.5)
             points = shapely.points(shapely.get_coordinates(border))
-            missing = points[~shapely.contains(piece, points)]
+            missing = np.asarray(points)[~shapely.contains(piece, points)]
             errors.append(float(np.max(shapely.distance(missing, piece), initial=0)))
         return errors[0], errors[1]
 
