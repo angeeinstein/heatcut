@@ -424,7 +424,7 @@ def to_job(request: SliceRequest, result: SliceResult) -> Job:
         )
     )
     return Job(
-        spec=request.model_copy(update={"block": result.block}),  # type: ignore[arg-type]
+        spec=request.model_copy(update={"block": result.block}),
         left_face=result.path_left,
         right_face=result.path_right,
         start=positions[0],

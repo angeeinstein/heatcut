@@ -8,11 +8,11 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Generic, Literal, Protocol, TypeVar
+from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
-from heatcut.jobs import JobSpec
+from heatcut.slicer import SliceRequest, StepPart
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +28,23 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
+def _upgrade(spec: Any) -> Any:
+    """Read what was saved before HeatCut had a slicer."""
+    if not isinstance(spec, dict) or "cutting" in spec:
+        return spec
+    spec = dict(spec)
+    shape = dict(spec.get("shape", {}))
+    if shape.get("kind") == "wing":
+        shape["kind"] = "wing_panel"
+        shape["left_airfoil"] = {"kind": "naca", "code": shape.pop("airfoil", "0012")}
+        shape["span"] = spec.get("block", {}).get("width")
+    cutting = {"speed": spec.pop("speed", None), "power": spec.pop("power", None), "kerf": 0}
+    return {**spec, "shape": shape, "cutting": cutting}
+
+
+Spec = Annotated[SliceRequest, BeforeValidator(_upgrade)]
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True, allow_inf_nan=False)
 
@@ -39,13 +56,17 @@ class Material(_Model):
     """Cutting speed in mm/s."""
     power: Annotated[float, Field(gt=0, le=10000)]
     """Wire power in W."""
+    kerf: Annotated[float, Field(ge=0, le=20)] = 0
+    """Full width of the melted gap in mm at this speed and power. 0 if it is not known."""
     note: Annotated[str, Field(max_length=500)] = ""
 
 
 class Project(_Model):
     id: Id
-    spec: JobSpec
+    spec: Spec
     material: Id | None = None
+    source: Annotated[str, Field(max_length=200)] = ""
+    """Name of the file it was made from, as the user knows it."""
     changed: float = 0
     """Seconds since the epoch, set when it is saved."""
 
@@ -62,7 +83,7 @@ class CutRecord(_Model):
     id: Id = Field(default_factory=new_id)
     project: Id | None = None
     material: str = ""
-    spec: JobSpec
+    spec: Spec
     target: Target
     started: float
     """Seconds since the epoch."""
@@ -78,7 +99,12 @@ class Library(_Model):
     projects: tuple[Project, ...] = ()
     materials: tuple[Material, ...] = (
         Material(
-            id="xps", name="XPS", speed=2.5, power=33, note="Reference cut on the old machine"
+            id="xps",
+            name="XPS",
+            speed=2.5,
+            power=33,
+            kerf=0.7,
+            note="Speed and power of the reference cut on the old machine; the gap is an estimate",
         ),
     )
     actions: tuple[QuickAction, ...] = (
@@ -159,6 +185,10 @@ class LibraryStore:
     @property
     def history(self) -> History:
         return self._history.current
+
+    def uses_file(self, file: str) -> bool:
+        specs = [p.spec for p in self.library.projects] + [c.spec for c in self.history.cuts]
+        return any(isinstance(s.shape, StepPart) and s.shape.file == file for s in specs)
 
     def _save(self, **changes: object) -> None:
         self._library.save(self.library.model_copy(update=changes))

@@ -49,7 +49,7 @@ def test_job_stays_in_limits_and_returns_to_its_start(
 
 def test_wire_passes_through_the_shape_on_both_foam_faces(machine: MachineConfig) -> None:
     job = plan_job(spec(WING), machine)
-    span, width = machine.wire.span.value, job.spec.block.width
+    span, width = machine.wire.span.value, job.block.width
     near = (span - width) / 2 / span
     holders = [job.start, *(cut.target for cut in job.cuts)]
     # Moves of zero length are left out, so compare the ends and the longest list of matches.

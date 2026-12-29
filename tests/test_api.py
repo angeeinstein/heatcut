@@ -8,20 +8,22 @@ from typing import Any
 
 import httpx
 import pytest
+import step_parts
 from fastapi.testclient import TestClient
 
 from heatcut.app.api import create_app
 from heatcut.app.core import Core
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.config import MachineConfig, load_machine_config
+from heatcut.jobs import naca4
 
 JOB = {
     "name": "Disc",
     "shape": {"kind": "circle", "diameter": 50},
     "block": {"x": 300, "length": 200, "height": 80, "width": 600},
-    "speed": 2.5,
-    "power": 33,
+    "cutting": {"speed": 2.5, "power": 33, "kerf": 1},
 }
+HOT = {"speed": 2.5, "power": 90, "kerf": 1}
 FAKE = """
 import asyncio, sys
 sys.path.insert(0, sys.argv[1])
@@ -88,7 +90,7 @@ def test_starts_the_simulator_runs_a_job_and_stops_the_simulator(core: Core) -> 
 
 
 def test_errors_are_readable(client: TestClient) -> None:
-    response = client.post("/api/job/preview", json={**JOB, "power": 90})
+    response = client.post("/api/job/start", json={**JOB, "cutting": HOT})
     assert response.status_code == 422
     assert "supply allows" in response.json()["detail"]
 
@@ -195,3 +197,56 @@ async def test_foam_is_put_on_the_simulated_table(
         assert shown["block"]["length"] == 200
     finally:
         await simulator.stop()
+
+
+def test_step_file_from_upload_to_cut(core: Core, client: TestClient, tmp_path: Path) -> None:
+    wait(client, connected=True)
+    content = step_parts.write(tmp_path / "wing.step", step_parts.tapered_wing()).read_bytes()
+    uploaded = client.post("/api/files", content=content).json()
+    file, body = uploaded["file"], uploaded["bodies"][0]
+    assert body["directions"][0]["cuttable"]
+    assert client.get(f"/api/files/{file}").json()["bodies"][0]["name"] == body["name"]
+    spec = {**JOB, "shape": {"kind": "step", "file": file}, "block": None}
+    preview = client.post("/api/job/preview", json=spec).json()
+    assert preview["spec"]["block"]["width"] == pytest.approx(600)
+    assert len(preview["holders"]) == len(preview["times"])
+    spec["block"] = {"x": 300, "length": 320, "height": 60, "width": 600}
+    client.put("/api/projects", json={"id": "p", "spec": spec, "source": "wing.step"})
+    assert "G1 X" in client.post("/api/job/program", json=spec).json()["gcode"]
+    assert client.post("/api/job/start?project=p", json=spec).status_code == 204
+    wait(client, job_active=True)
+    client.post("/api/cancel")
+    wait(client, job_active=False)
+    stored = tmp_path / "data" / "step" / file
+    client.delete("/api/projects/p")
+    assert stored.exists()  # the history can still cut it again
+
+
+def test_bad_files_are_refused_and_not_kept(client: TestClient, tmp_path: Path) -> None:
+    response = client.post("/api/files", content=b"this is not a STEP file")
+    assert response.status_code == 422 and isinstance(response.json()["detail"], str)
+    assert not list((tmp_path / "data" / "step").iterdir())
+    assert client.get("/api/files/..%2Flibrary.json").status_code in (404, 422)
+    assert client.get("/api/files/00.step").status_code == 422
+
+
+def test_file_goes_with_its_last_project(client: TestClient, tmp_path: Path) -> None:
+    content = step_parts.write(tmp_path / "box.step", step_parts.box()).read_bytes()
+    file = client.post("/api/files", content=content).json()["file"]
+    spec = {**JOB, "shape": {"kind": "step", "file": file}}
+    for id in ("a", "b"):
+        client.put("/api/projects", json={"id": id, "spec": spec})
+    client.delete("/api/projects/a")
+    assert (tmp_path / "data" / "step" / file).exists()
+    client.delete("/api/projects/b")
+    assert not (tmp_path / "data" / "step" / file).exists()
+
+
+def test_airfoil_file_and_kerf_estimate(client: TestClient) -> None:
+    text = "Test\n" + "\n".join(f"{x} {z}" for x, z in naca4("0012"))
+    assert client.post("/api/airfoil", json={"text": text}).json()["name"] == "Test"
+    assert client.post("/api/airfoil", json={"text": "nothing"}).status_code == 422
+    kerf = client.post("/api/kerf", json={"material": "XPS", "speed": 2.5, "power": 33}).json()
+    assert 0.3 < kerf["kerf"] < 2
+    too_cold = client.post("/api/kerf", json={"speed": 20, "power": 20})
+    assert too_cold.status_code == 422 and "not enough" in too_cold.json()["detail"]

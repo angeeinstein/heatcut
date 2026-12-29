@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import itertools
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable
@@ -26,16 +26,10 @@ from heatcut.app.settings import Connection
 from heatcut.axes import Axis, AxisPosition
 from heatcut.backend import BackendError, CommandRejected, ConnectionLost
 from heatcut.config import iter_params
-from heatcut.jobs import (
-    Job,
-    JobError,
-    JobSpec,
-    blocked_approach,
-    build_program,
-    max_wire_power,
-    plan_job,
-)
+from heatcut.jobs import JobError, blocked_approach, build_program, max_wire_power
 from heatcut.limits import wire_extension
+from heatcut.slicer import SliceRequest, SliceResult, parse_airfoil
+from heatcut.slicer.models import AirfoilPoints
 
 SEND_TIMEOUT_S = 2.0
 
@@ -68,6 +62,17 @@ class ConsoleRequest(_Model):
     """G91 was sent before. The browser remembers it, so that screens do not disturb each other."""
     speed: Annotated[float, Field(gt=0, le=1000)] = 10
     """In mm/s, for G1 without F."""
+
+
+class KerfRequest(_Model):
+    material: Annotated[str, Field(max_length=80)] = ""
+    speed: Annotated[float, Field(gt=0, le=100)]
+    power: Annotated[float, Field(gt=0, le=10000)]
+
+
+class AirfoilFile(_Model):
+    text: Annotated[str, Field(max_length=200_000)]
+    """Content of a .dat file."""
 
 
 class Note(_Model):
@@ -135,14 +140,11 @@ def state_message(core: Core) -> dict[str, Any]:
     }
 
 
-def _job_message(job: Job) -> dict[str, Any]:
+def _slice_message(request: SliceRequest, result: SliceResult) -> dict[str, Any]:
     return {
-        "spec": job.spec.model_dump(),
-        "left_face": job.left_face,
-        "right_face": job.right_face,
-        "holders": [_position(job.start), *(_position(cut.target) for cut in job.cuts)],
-        "times": list(itertools.accumulate((cut.duration for cut in job.cuts), initial=0.0)),
-        "cutting_time": job.cutting_time,
+        **result.model_dump(),
+        "spec": request.model_copy(update={"block": result.block}).model_dump(),
+        "holders": [_position(AxisPosition(*holder)) for holder in result.holders],
     }
 
 
@@ -214,7 +216,7 @@ def _routes(core: Core) -> APIRouter:
 
     @router.delete("/projects/{id}")
     async def delete_project(id: Id) -> Response:
-        core.library.delete_project(id)
+        core.delete_project(id)
         return Response(status_code=204)
 
     @router.put("/materials")
@@ -226,6 +228,11 @@ def _routes(core: Core) -> APIRouter:
     async def delete_material(id: Id) -> Response:
         core.library.delete_material(id)
         return Response(status_code=204)
+
+    @router.post("/kerf")
+    async def kerf(request: KerfRequest) -> dict[str, float]:
+        """Estimate the width of the melted gap."""
+        return {"kerf": core.estimate_kerf(request.material, request.speed, request.power)}
 
     @router.put("/actions")
     async def put_action(action: QuickAction) -> Response:
@@ -253,27 +260,45 @@ def _routes(core: Core) -> APIRouter:
     @router.get("/job")
     async def current_job() -> dict[str, Any] | None:
         """The job that was started last, so that a newly opened screen can show it."""
-        return _job_message(controller.job) if controller.job else None
+        return _slice_message(*core.started) if core.started else None
 
     @router.post("/job/preview")
-    async def preview(spec: JobSpec) -> dict[str, Any]:
-        return _job_message(plan_job(spec, controller.config))
+    async def preview(spec: SliceRequest) -> dict[str, Any]:
+        """Also answers if the job cannot be cut: the checks say why."""
+        return _slice_message(spec, await core.slice(spec))
 
     @router.post("/job/program")
-    async def program(spec: JobSpec) -> dict[str, str]:
-        config = controller.config
-        return {"gcode": build_program(plan_job(spec, config), config).gcode}
+    async def program(spec: SliceRequest) -> dict[str, str]:
+        return {"gcode": build_program(await core.job(spec), controller.config).gcode}
 
     @router.post("/job/ready")
-    async def ready(spec: JobSpec) -> dict[str, str | None]:
+    async def ready(spec: SliceRequest) -> dict[str, str | None]:
         """What stops this job from being started now, apart from the machine's state."""
-        job = plan_job(spec, controller.config)
+        job = await core.job(spec)
         status = controller.status
         return {"blocked": blocked_approach(job, status.position) if status else None}
 
     @router.post("/job/start")
-    async def start(spec: JobSpec, project: Id | None = None) -> Response:
-        return await done(controller.start_job(plan_job(spec, controller.config), project))
+    async def start(spec: SliceRequest, project: Id | None = None) -> Response:
+        return await done(core.start_cut(spec, project))
+
+    # Files
+
+    @router.post("/files")
+    async def add_file(request: Request) -> dict[str, Any]:
+        """Upload a STEP file as the body of the request."""
+        name, content = await core.add_step_file(request.stream())
+        return {"file": name, **content.model_dump()}
+
+    @router.get("/files/{file}")
+    async def inspect(file: str) -> dict[str, Any]:
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,64}\.step", file):
+            raise JobError("This is not a file of HeatCut.")
+        return {"file": file, **(await core.inspect(file)).model_dump()}
+
+    @router.post("/airfoil")
+    async def airfoil(file: AirfoilFile) -> AirfoilPoints:
+        return parse_airfoil(file.text)
 
     @router.post("/job/adjust")
     async def adjust(request: AdjustRequest) -> Response:

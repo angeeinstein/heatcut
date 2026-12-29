@@ -3,27 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
-from collections.abc import Mapping
+from collections import OrderedDict
+from collections.abc import AsyncIterable, Mapping
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from heatcut.app.controller import ActiveJob, MachineController, Result
-from heatcut.app.library import CutRecord, LibraryStore
+from heatcut.app.library import CutRecord, LibraryStore, new_id
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Updater
 from heatcut.backend import CommandRejected, ConnectionLost, MachineBackend
 from heatcut.backend.grblhal import GrblHalBackend
 from heatcut.config import MachineConfig, iter_params, with_values
-from heatcut.jobs import Job
+from heatcut.jobs import Job, JobError, max_wire_power
+from heatcut.kerf import KerfModel, load_materials
+from heatcut.slicer import SliceRequest, SliceResult, SlicerService, StepFile, StepPart, to_job
 
 log = logging.getLogger(__name__)
 
 SIMULATOR_START_S = 10.0
+MAX_FILE_BYTES = 200_000_000
+_KEPT_RESULTS = 16
 
 
 def machine_values_path(data_folder: Path) -> Path:
@@ -50,6 +56,12 @@ class Core:
         self.revision = 0
         """Changes whenever open screens must load projects, materials or machine values again."""
         self.library = LibraryStore(data_folder, changed=self._changed)
+        self._files = data_folder / "step"
+        self._slicer = SlicerService(self._files)
+        self._results: OrderedDict[str, SliceResult] = OrderedDict()
+        self._inspected: OrderedDict[str, StepFile] = OrderedDict()
+        self.started: tuple[SliceRequest, SliceResult] | None = None
+        """The cut that was started last."""
         self._restart_simulator = False
         self.settings = SettingsStore(data_folder)
         self.simulator = simulator
@@ -66,6 +78,7 @@ class Core:
         try:
             await self.controller.run()
         finally:
+            self._slicer.close()
             await self.simulator.stop()
 
     def _changed(self) -> None:
@@ -73,6 +86,7 @@ class Core:
 
     def _job_ended(self, active: ActiveJob, result: Result) -> None:
         known = any(p.id == active.project for p in self.library.library.projects)
+        assert isinstance(active.job.spec, SliceRequest)
         self.library.add_cut(
             CutRecord(
                 project=active.project if known else None,
@@ -95,13 +109,97 @@ class Core:
     async def _place_foam(self, job: Job, project: str | None) -> None:
         if self.settings.current.connection.target != "simulator":
             return
+        outlines = self.started[1].foam_target if self.started else ()
         await self.simulator.place_foam(
             {
-                **job.spec.block.model_dump(),
+                **job.block.model_dump(),
                 "material": self._material_name(project).lower(),
-                "target": {"left": job.left_face[1:-1], "right": job.right_face[1:-1]},
+                # The simulator compares one outline. Parts with holes are cut all the same.
+                "target": (
+                    {"left": outlines[0].left, "right": outlines[0].right}
+                    if len(outlines) == 1
+                    else None
+                ),
             }
         )
+
+    # Slicing
+
+    async def slice(self, request: SliceRequest) -> SliceResult:
+        """Slice, or give the same answer as last time for the same request."""
+        key = request.model_dump_json() + self.config.model_dump_json()
+        if key in self._results:
+            self._results.move_to_end(key)
+            return self._results[key]
+        result = await self._slicer.slice(request, self.config)
+        self._results[key] = result
+        if len(self._results) > _KEPT_RESULTS:
+            self._results.popitem(last=False)
+        return result
+
+    async def job(self, request: SliceRequest) -> Job:
+        """The job for the machine. Raises `JobError` if it cannot be cut."""
+        return to_job(request, await self.slice(request))
+
+    async def start_cut(self, request: SliceRequest, project: str | None) -> None:
+        result = await self.slice(request)
+        job = to_job(request, result)
+        before, self.started = self.started, (request, result)
+        try:
+            await self.controller.start_job(job, project)
+        except BaseException:
+            self.started = before
+            raise
+
+    async def add_step_file(self, content: AsyncIterable[bytes]) -> tuple[str, StepFile]:
+        """Keep an uploaded file if the slicer can read it. Returns its new name."""
+        self._files.mkdir(parents=True, exist_ok=True)
+        name = f"{new_id()}.step"
+        path = self._files / name
+        try:
+            size = 0
+            with path.open("wb") as file:
+                async for part in content:
+                    size += len(part)
+                    if size > MAX_FILE_BYTES:
+                        raise JobError(f"The file is larger than {MAX_FILE_BYTES // 10**6} MB.")
+                    file.write(part)
+            return name, await self.inspect(name)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+
+    async def inspect(self, file: str) -> StepFile:
+        if file not in self._inspected:
+            if not (self._files / file).is_file():
+                raise JobError("The STEP file of this project is missing. Open it again.")
+            self._inspected[file] = await self._slicer.inspect_step(file)
+            if len(self._inspected) > _KEPT_RESULTS:
+                self._inspected.popitem(last=False)
+        return self._inspected[file]
+
+    def delete_project(self, id: str) -> None:
+        """Delete a project, and its STEP file unless a past cut still needs it."""
+        project = next((p for p in self.library.library.projects if p.id == id), None)
+        self.library.delete_project(id)
+        if project and isinstance(shape := project.spec.shape, StepPart):
+            if not self.library.uses_file(shape.file):
+                with contextlib.suppress(OSError):
+                    (self._files / shape.file).unlink()
+
+    def estimate_kerf(self, material: str, speed: float, power: float) -> float:
+        """Width of the melted gap in mm from textbook values, until a test cut was measured."""
+        known = load_materials()
+        foam = known.materials.get(material.lower(), known.materials["xps"])
+        wire = self.config.wire
+        model = KerfModel(foam, known.wire, wire.span.value, wire.diameter.value)
+        power = min(power, max_wire_power(self.config))
+        if speed > model.max_speed(power):
+            raise JobError(
+                f"{power:g} W is probably not enough to cut at {speed:g} mm/s. "
+                f"The wire would manage about {model.max_speed(power):.1f} mm/s."
+            )
+        return round(model.kerf(power, speed), 2)
 
     # Machine values
 

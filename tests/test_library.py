@@ -1,16 +1,19 @@
+import json
 from pathlib import Path
 
 from heatcut.app.gcode import read_lines
 from heatcut.app.library import CutRecord, LibraryStore, Material, Project
 from heatcut.config import MachineConfig
-from heatcut.jobs import Block, Circle, JobSpec
+from heatcut.jobs import Block, Circle
+from heatcut.slicer import SliceRequest
+from heatcut.slicer.engine import slice_part
+from heatcut.slicer.models import Cutting, WingPanel
 
-SPEC = JobSpec(
+SPEC = SliceRequest(
     name="Disc",
     shape=Circle(diameter=50),
     block=Block(x=300, length=200, height=80, width=600),
-    speed=2.5,
-    power=33,
+    cutting=Cutting(speed=2.5, power=33, kerf=1),
 )
 
 
@@ -56,3 +59,24 @@ def test_a_damaged_file_is_kept(tmp_path: Path) -> None:
 def test_default_actions_are_valid(tmp_path: Path, machine: MachineConfig) -> None:
     for action in LibraryStore(tmp_path).library.actions:
         assert read_lines(machine, action.lines)
+
+
+def test_projects_from_before_the_slicer_are_kept(tmp_path: Path, machine: MachineConfig) -> None:
+    old = {
+        "name": "Wing",
+        "shape": {
+            "kind": "wing",
+            "airfoil": "2412",
+            "left_chord": 250,
+            "right_chord": 180,
+            "sweep": 30,
+        },
+        "block": {"x": 300, "length": 350, "height": 80, "width": 600},
+        "speed": 2.5,
+        "power": 33,
+    }
+    library = {"projects": [{"id": "a", "spec": old, "material": "xps", "changed": 1}]}
+    (tmp_path / "library.json").write_text(json.dumps(library))
+    spec = LibraryStore(tmp_path).library.projects[0].spec
+    assert isinstance(spec.shape, WingPanel) and spec.shape.span == 600
+    assert spec.cutting.speed == 2.5 and slice_part(spec, machine, tmp_path).ok

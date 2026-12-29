@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -93,6 +93,17 @@ class JobSpec(_Model):
     """Wire power in W."""
 
 
+class Description(Protocol):
+    """What a job was made from: a `JobSpec`, or the request to the slicer."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def power(self) -> float: ...
+    @property
+    def block(self) -> Block | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class CutMove:
     target: AxisPosition
@@ -104,7 +115,7 @@ class CutMove:
 
 @dataclass(frozen=True, slots=True)
 class Job:
-    spec: JobSpec
+    spec: Description
     left_face: tuple[Point, ...]
     right_face: tuple[Point, ...]
     """Path of the hot wire on the two foam faces. It starts and ends just before the block."""
@@ -112,6 +123,11 @@ class Job:
     cuts: tuple[CutMove, ...]
     safe_z: float
     heat_time: float
+
+    @property
+    def block(self) -> Block:
+        assert self.spec.block, "a job always has its block filled in"
+        return self.spec.block
 
     @property
     def cutting_time(self) -> float:
@@ -308,7 +324,7 @@ def plan_job(spec: JobSpec, config: MachineConfig) -> Job:
 
 def blocked_approach(job: Job, position: AxisPosition) -> str | None:
     """Why the job cannot start from here: lifting the cold wire would hit the block."""
-    block = job.spec.block
+    block = job.block
     above = min(position.left_z, position.right_z) >= block.height
     low, high = sorted((position.left_x, position.right_x))
     clear = high <= block.x or low >= block.x + block.length
