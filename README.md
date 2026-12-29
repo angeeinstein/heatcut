@@ -109,8 +109,8 @@ Dashboard shows the simulated foam and can speed up simulated time. The simulato
 
 Under Settings, Connection, choose *Real machine* and *USB*. HeatCut finds the board by itself if it is
 the only USB device of its kind, and connects again when the cable was pulled out. The board needs
-grblHAL with HeatCut's plugin, which is [specified](docs/PROTOCOL.md) but not written yet. Without
-it, HeatCut says so and does not move anything. No real board has been tried.
+grblHAL with [HeatCut's plugin](firmware/README.md). Without it, HeatCut says so and does not move
+anything. No real board has been tried yet; the first time should be the [desk test](docs/DESK_TEST.md).
 
 The installer gives HeatCut access to the port. Without the installer, your user must be in the group
 `dialout`. A container needs the port passed through to it.
@@ -132,6 +132,8 @@ uv run ruff check
 - [Control connection](docs/PROTOCOL.md): what HeatCut and the controller say to each other
 - `src/heatcut/backend/grblhal.py`: connection to the simulator or a grblHAL board
 - `src/heatcut/backend/link.py`: the network and USB under that connection
+- `src/heatcut/backend/board.py`: stores the machine's values on a new board
+- `firmware/`: [HeatCut's plugin for grblHAL](firmware/README.md), and how to test it without a board
 - `src/heatcut/slicer/`: from STEP files, wings, text and drawings to the path of the wire, also for several parts in one block
 - `src/heatcut/jobs.py`: from the path of the wire to the program for the controller
 - `src/heatcut/edited.py`: checks programs that the user edited and writes them for the controller

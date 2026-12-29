@@ -62,6 +62,7 @@ _ALARMS = {
     8: "A home switch did not release.",
     9: "A home switch was not found.",
     100: "No current flows through the wire. It is broken or not connected.",
+    101: "Current flows although the wire is off. Switch off the supply of the wire.",
 }
 _ERRORS = {
     8: "Not possible in the machine's current state.",

@@ -37,7 +37,8 @@ here. A test keeps both in step.
 
 ## Not tied to one value
 
-- Whether the additions in PROTOCOL.md can be made on a real grblHAL board as planned.
+- Whether HeatCut's plugin works on a real board as it does in grblHAL's PC simulator
+  ([desk test](DESK_TEST.md)).
 - Final controller board and motor drivers. The existing drivers need not be kept.
 - Software-controlled power supply for the wire. It should measure current, so that a broken
   wire can be detected, and must switch off without the PC.

@@ -1,9 +1,9 @@
 # Control connection
 
 What HeatCut and the controller say to each other. The simulator speaks this protocol, and a
-real grblHAL board is meant to speak the same. Most of it is standard grblHAL. The parts marked
-**HeatCut** are not, and need a small plugin on a real board (grblHAL has hooks for unknown
-real-time bytes and unknown `$` commands). None of it has been tried on a real board yet.
+real board speaks the same with grblHAL and [HeatCut's plugin](../firmware/README.md) for it. Most of
+it is standard grblHAL; the parts marked **HeatCut** come from the plugin. It has run in grblHAL's
+PC simulator and has been compiled for a board, but none of it has been tried on a real board yet.
 
 ## Connection
 
@@ -136,6 +136,7 @@ The end of a job is reported as `[MSG:Job finished: <name>]` and the state `Idle
 | 10 | Emergency stop, by button or 0x9F |
 | 11 | Homing required |
 | 100 | **HeatCut** the heater is on but no current flows: wire broken or disconnected |
+| 101 | **HeatCut** current flows although the heater is off: its switch is stuck. Only the supply can switch the wire off now |
 
 Every alarm stops motion and heater at once and discards homing. Send 0x18, then `$H`. While the
 emergency stop button is still pressed, 0x18 has no effect.
@@ -165,6 +166,16 @@ standard grblHAL differs in these points, found by reading its source:
 - `$H` is answered when homing has finished, not when it starts.
 - `$X` ends an alarm without homing, and G-code sent directly moves the machine.
 - `H` in the status report is not in every report.
+
+## What a board with the plugin does differently from the simulator
+
+- It passes grblHAL's settings (`$100=80`), its lists such as `$$` and `$PINS`, `$DFU`, `$REBOOT` and
+  `M122` (state of Trinamic drivers) on to grblHAL. HeatCut itself does not send them, except
+  `python -m heatcut.backend.board`, which stores the machine's values on the board.
+- A job must fit in its memory (64 KB, about 2700 cuts). A larger one is refused with error 61.
+- A remark inside a number, such as `X1(a)0`, is refused.
+- Without a current sensor, voltage and current in the `HC` field are empty, and alarms 100 and 101
+  do not exist.
 
 ## G-code in jobs
 

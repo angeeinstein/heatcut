@@ -411,3 +411,22 @@ Owner's request. They use the way of the updates: a request file, and `tools/upd
 - A request that nobody picked up for a minute is dropped, so it cannot switch the computer off later.
 - The log of an earlier update is folded and dated. Before, it opened as soon as an update was
   confirmed, before the PIN, and looked like a running one.
+
+## 2026-12-29: A grblHAL plugin that keeps the G-code to itself
+
+Agreed with the owner. The plugin uses nothing that belongs to one board, except for the optional driver of
+the INA228 current sensor, which uses grblHAL's I2C functions.
+
+- Everything sent to the board goes through the plugin first. It reads and checks jobs with its own
+  reader and gives grblHAL finished moves. grblHAL's own G-code reader never sees a line, so there is no
+  way around the checks. The reader is compared with HeatCut's own in `tests/test_firmware_job.py`.
+- One function decides about the heat, from the state, the job and the heartbeat. The heartbeat is
+  checked in the main loop and in the interrupt that makes the steps, so it also works while the
+  program waits for something.
+- What is not covered: if the board's program hangs completely while the wire is hot and nothing
+  moves, nothing in the software switches the wire off. The emergency stop therefore has to cut the
+  wire's supply in hardware, through the contactor.
+- The settings that the plugin depends on are forced at every start, whatever is stored.
+- It is tested in grblHAL's own PC simulator, with a pretended cutter around it and HeatCut's real
+  connection in front of it. That simulator loses interrupts which a real chip keeps, and is slow to read
+  its serial port while nothing moves, so our build script repairs both in its copy.
