@@ -271,5 +271,5 @@ def plan_route(
         sum(ring.hole for ring in rings),
         tuple(joints),
         approach,
-        np.array([1.0, 1.0, *heat, 1.0, 1.0]),
+        np.array([1.0, heat[0], *heat, heat[-1], 1.0]),
     )

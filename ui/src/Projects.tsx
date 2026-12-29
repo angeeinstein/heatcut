@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { mdiAirplane, mdiDelete, mdiFileMultipleOutline, mdiMagnify, mdiShapeOutline } from '@mdi/js';
 import type { Block, Cutting, JobSpec, Library, Material, Project, Shape } from './api';
-import { CORNER_BOW, newId, put, remove } from './api';
+import { CORNER_BOW, LESS_IF_THIN, newId, put, remove } from './api';
 import { Confirm, Icon, Thumbnail, day, describe } from './parts';
 import { OpenButton } from './step';
 import { go, run, useStore } from './store';
@@ -24,7 +24,7 @@ export const cuttingOf = (material: Material | undefined): Cutting =>
 export async function create(library: Library, shape: Shape, name: string, material = library.materials[0], block?: Block): Promise<void> {
   const spec: JobSpec = {
     name, shape, panel: 0, block: block ?? { x: 300, length: 350, height: 80, width: 600 }, placement: { x: 0, z: 0 },
-    cutting: cuttingOf(material), corner_bow: CORNER_BOW,
+    cutting: { ...cuttingOf(material), less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
   };
   const id = newId();
   if (await run(() => put('/projects', { id, spec, material: material?.id ?? null }))) go(`prepare/${id}`);

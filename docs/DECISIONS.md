@@ -252,3 +252,23 @@ PIN itself. Projects, cuts, notes and "wire changed" stay open. The PIN is no se
 stored as it is, attempts are not limited, and there is no login. It is asked for on the server, so
 a new setting needs one word in its route (`src/heatcut/app/admin.py`), and the interface asks for
 the PIN by itself. An unlocked browser locks again 10 minutes after its last change.
+
+## 2026-12-29: The top is cut first, and thin places get less heat
+
+Owner's wish: a choice of the cutting order with an automatic default, gentler heat where the part
+is thin, and a warning where it is probably too thin. Bridges are left out as too complex for now,
+and a correction for warping waits for tests on the real machine.
+
+**None of these defaults is tested.** The simulator knows neither warping nor sagging, so it shows
+only that the part keeps its shape, not that it warps less. The reasons:
+
+- The automatic order cuts the top of every outer outline first. The part then still rests on the
+  foam below it, and nothing heavy hangs over a finished cut. The wire comes in at the thin end if
+  one end is less than half as thick as the other, so the thin end is also set free last.
+- Below 10 mm of thickness the power falls, down to the chosen share at 3 mm. The speed stays the
+  same. The path allows for the narrower gap: gap * (power share) ** 1.9, a fit to the
+  uncalibrated wire physics. The power never falls so far that the gap would be narrower than 1.4
+  wire diameters, because a colder wire gets stuck. New projects use 20 % less, existing ones stay
+  as they were.
+- The warning comes when the part is thinner than 1.5 mm over more than 10 mm. Every trailing edge
+  ends thin, so a shorter area does not count.
