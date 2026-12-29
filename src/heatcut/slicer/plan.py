@@ -25,8 +25,9 @@ from heatcut.slicer.models import (
     Ring,
     SliceRequest,
     SliceResult,
+    Slit,
 )
-from heatcut.slicer.route import NoRoute, Route, plan_route
+from heatcut.slicer.route import NoRoute, Outside, Route, plan_route
 from heatcut.slicer.ruled import Panel
 
 PATH_TOLERANCE_MM = 0.01
@@ -34,7 +35,6 @@ PATH_TOLERANCE_MM = 0.01
 MAX_DEVIATION_MM = 0.3
 """More than this between the expected part and its target is worth a warning."""
 _MIN_MOVE_MM = 1e-4
-_APPROACH_MM = 6.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +176,10 @@ def _region(rings: Sequence[Array]) -> BaseGeometry:
     return region
 
 
+def _moved(point: Point, by: Array) -> Point:
+    return point[0] + float(by[0]), point[1] + float(by[1])
+
+
 def _bounds(rings: Sequence[Array]) -> tuple[Array, Array]:
     everything = np.vstack(list(rings))
     return everything.min(axis=0), everything.max(axis=0)
@@ -309,11 +313,27 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         "and left out.",
         level="warning",
     )
+    outside = Outside(block.x - CLEARANCE_MM, block.x + block.length + CLEARANCE_MM, safe_z)
+    first = _bounds([ring.left for ring in rings])
+    middle_left = (first[0] + first[1]) / 2
+    kept = [i for i, path in enumerate(paths) if path]
+    starts = {
+        kept.index(wish.hole): _moved(wish.start, middle_left)
+        for wish in request.hole_entries
+        if wish.hole in kept and rings[wish.hole].hole
+    }
+    remaining = [path for path in paths if path]
     try:
-        route = plan_route([path for path in paths if path])
+        route = plan_route(
+            remaining,
+            outside,
+            _moved(request.entry, middle_left) if request.entry else None,
+            starts,
+        )
     except NoRoute as error:
         checks.append(Check(id="route", level="error", text=str(error)))
-        route = Route(rings[0].left, rings[0].right, 0)
+        # The way around the first outline, so that there is something to show.
+        route = plan_route(remaining[:1], outside)
     check(
         "slits",
         route.slits > 0,
@@ -321,17 +341,6 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         f"{'opening' if route.slits == 1 else 'openings'} through a thin cut in the part.",
         level="warning",
     )
-    # Straight in from the front of the block and out the same way.
-    # Both ends arrive together. Otherwise the one with the shorter way would creep towards the
-    # part and melt it.
-    outside = block.x - CLEARANCE_MM
-
-    def with_entry(path: Array) -> Array:
-        x, z = path[0]
-        way = [[outside, z], [max(outside, x - _APPROACH_MM), z]]
-        return np.vstack([way, path, way[::-1]])
-
-    route = Route(with_entry(route.left), with_entry(route.right), route.slits, route.joints)
     timed = _time(config, cutting, route, y, width)
     powers = _powers(cutting, timed)
 
@@ -361,7 +370,7 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
 
     deviation: float | None = None
     if not any(c.id == "route" for c in checks):
-        deviation = expected_deviation(rings, route.joints, timed, cutting)
+        deviation = expected_deviation(rings, [joint.cut for joint in route.joints], timed, cutting)
         if math.isinf(deviation):
             deviation = None
             checks.append(
@@ -395,6 +404,16 @@ def plan(request: SliceRequest, panels: Sequence[Panel], config: MachineConfig) 
         ),
         foam_target=tuple(
             Ring(left=_points(r.left), right=_points(r.right), hole=r.hole) for r in foam
+        ),
+        entry=(_points(route.approach.left)[1], _points(route.approach.right)[1]),
+        slits=tuple(
+            Slit(
+                hole=kept[joint.ring],
+                left=(_points(joint.cut.left)[0], _points(joint.cut.left)[1]),
+                right=(_points(joint.cut.right)[0], _points(joint.cut.right)[1]),
+            )
+            for joint in route.joints
+            if rings[kept[joint.ring]].hole
         ),
         path_left=_points(timed.foam_left),
         path_right=_points(timed.foam_right),

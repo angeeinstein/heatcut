@@ -70,6 +70,7 @@ export interface StepShape {
   roll: number;
   swap_ends: boolean;
   silhouette: boolean;
+  tolerance?: number; // mm between the straight wire and the real surface
 }
 export interface WingShape {
   kind: 'wing_panel';
@@ -80,6 +81,7 @@ export interface WingShape {
   span: number;
   sweep: number;
   twist: number;
+  rise?: number;
 }
 export type Shape =
   | StepShape
@@ -88,7 +90,14 @@ export type Shape =
   | { kind: 'circle'; diameter: number };
 
 export interface Block { x: number; length: number; height: number; width: number }
-export interface Cutting { speed: number; power: number; kerf: number }
+export interface Cutting {
+  speed: number;
+  power: number;
+  kerf: number;
+  power_follows_speed?: number; // 0 to 1: less power where the wire is slower
+}
+/** Where the cut to a hole starts, from the middle of the part's left end. `hole` counts in `Job.target`. */
+export interface HoleEntry { hole: number; start: Point }
 export interface JobSpec {
   name: string;
   shape: Shape;
@@ -96,6 +105,8 @@ export interface JobSpec {
   block: Block;
   placement: { x: number; z: number };
   cutting: Cutting;
+  entry?: Point | null; // where the wire first meets the part, from the middle of its left end
+  hole_entries?: HoleEntry[]; // the others are chosen automatically
 }
 
 export interface Ring { left: Point[]; right: Point[]; hole: boolean }
@@ -109,6 +120,10 @@ export interface Job {
   part_left_y: number; // from the left foam face to the part
   part_width: number;
   target: Ring[]; // outlines of the finished part at its ends
+  entry: [Point, Point]; // where the wire meets the part, at its left and right end
+  slits: { hole: number; left: [Point, Point]; right: [Point, Point] }[]; // cuts through the part to its holes
+  path_left: Point[]; // where the wire passes the foam faces
+  path_right: Point[];
   holders: Position[];
   times: number[]; // when the wire reaches each point, in seconds of cutting
   cutting_time: number;

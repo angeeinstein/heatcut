@@ -7,15 +7,18 @@ already part of the path. The connections between nearest outlines never cross a
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 from shapely.geometry import LineString, Polygon
 
 from heatcut.slicer.contours import Array, Indices, RingPair
+from heatcut.slicer.models import Point
 
-_CANDIDATES = 160
+_CANDIDATES = 200
+_SPACING_MM = 1.0
+_APPROACH_MM = 6.0
 
 
 class NoRoute(ValueError):
@@ -32,13 +35,42 @@ class _Node:
 
 
 @dataclass(frozen=True, slots=True)
+class Joint:
+    ring: int
+    cut: RingPair
+    """From the outline where it begins to the ring it leads to, as pairs of end points."""
+
+
+@dataclass(frozen=True, slots=True)
+class Outside:
+    """Lines beside and above the block, where the wire is out of the foam."""
+
+    front: float
+    back: float
+    top: float
+
+    def ways(self, left: Array, right: Array) -> list[RingPair]:
+        """Straight ways in to a point: from the front, the back and the top."""
+
+        def way(place: float, k: int) -> RingPair:
+            ends = [np.stack([end, end]) for end in (left, right)]
+            for end in ends:
+                end[0, k] = place
+            return RingPair(ends[0], ends[1])
+
+        return [way(self.front, 0), way(self.back, 0), way(self.top, 1)]
+
+
+@dataclass(frozen=True, slots=True)
 class Route:
     left: Array
     right: Array
     slits: int
     """Holes that are reached by a cut through the finished part."""
-    joints: tuple[RingPair, ...] = ()
-    """The cuts between outlines, as pairs of end points."""
+    joints: tuple[Joint, ...]
+    """The cuts between outlines."""
+    approach: RingPair
+    """From outside the block to the first outline."""
 
 
 def _some(n: int) -> Indices:
@@ -64,9 +96,37 @@ def _connections(a: RingPair, b: RingPair) -> list[tuple[float, int, int]]:
     return sorted(options)
 
 
-def plan_route(rings: Sequence[RingPair]) -> Route:
-    """Start and end at the point with the lowest x, where the wire comes in from outside."""
-    first = min(range(len(rings)), key=lambda i: float(np.min(rings[i].at(0.5)[:, 0])))
+def _dense(ring: RingPair) -> RingPair:
+    """Points at short distances, so that connections can start anywhere on a straight edge."""
+    ends = [np.vstack([side, side[:1]]) for side in (ring.left, ring.right)]
+    way = np.maximum(*(np.hypot(*np.diff(side, axis=0).T) for side in ends))
+    index = np.concatenate(
+        [i + np.arange(n) / n for i, n in enumerate(np.ceil(way / _SPACING_MM).clip(1).astype(int))]
+    )
+    whole = np.arange(len(way) + 1)
+    left, right = (
+        np.column_stack([np.interp(index, whole, side[:, k]) for k in (0, 1)]) for side in ends
+    )
+    return RingPair(left, right, ring.hole)
+
+
+def _closest(ring: RingPair, point: Point) -> tuple[float, int]:
+    distance = np.hypot(*(ring.left - point).T)
+    return float(np.min(distance)), int(np.argmin(distance))
+
+
+def plan_route(
+    rings: Sequence[RingPair],
+    outside: Outside,
+    entry: Point | None = None,
+    starts: Mapping[int, Point] | None = None,
+) -> Route:
+    """The wire comes in from the front at the lowest x, or else near `entry`.
+
+    `starts` says for some rings near which point of another ring the cut to them begins. Both
+    are places on the left end.
+    """
+    rings = [_dense(ring) for ring in rings]
     # Both sides of each line, so that a connection may touch the outline it starts from.
     borders = [
         [
@@ -76,44 +136,86 @@ def plan_route(rings: Sequence[RingPair]) -> Route:
         for ring in rings
     ]
 
-    def free(p: tuple[int, int], q: tuple[int, int]) -> bool:
-        """Whether the connection crosses no outline on its way."""
+    def clear(way: RingPair) -> bool:
+        """Whether a straight cut crosses no outline."""
         for k, t in enumerate((0.0, 0.5, 1.0)):
-            line = LineString([rings[p[0]].at(t)[p[1]], rings[q[0]].at(t)[q[1]]])
+            line = LineString(way.at(t))
             for border in borders:
                 if all(side.intersects(line) for side in border[k]):
                     return False
         return True
 
-    root = _Node(first, int(np.argmin(rings[first].at(0.5)[:, 0])))
+    def between(p: tuple[int, int], q: tuple[int, int]) -> RingPair:
+        a, b = rings[p[0]], rings[q[0]]
+        return RingPair(
+            np.stack([a.left[p[1]], b.left[q[1]]]), np.stack([a.right[p[1]], b.right[q[1]]])
+        )
+
+    if entry is None:
+        first = min(range(len(rings)), key=lambda i: float(np.min(rings[i].at(0.5)[:, 0])))
+        at = int(np.argmin(rings[first].at(0.5)[:, 0]))
+        approach = outside.ways(rings[first].left[at], rings[first].right[at])[0]
+    else:
+        first = min(range(len(rings)), key=lambda i: _closest(rings[i], entry)[0])
+        at = _closest(rings[first], entry)[1]
+        ways = outside.ways(rings[first].left[at], rings[first].right[at])
+        ways.sort(key=lambda way: float(np.hypot(*(way.left[0] - way.left[1]))))
+        possible = [way for way in ways if clear(way)]
+        if not possible:
+            raise NoRoute(
+                "The wire cannot get to the chosen starting point from the front, the back or "
+                "the top without cutting into the part."
+            )
+        approach = possible[0]
+
+    # Rings with a chosen start wait until the outline it lies on is part of the path.
+    chosen: dict[int, tuple[int, int]] = {}
+    for i, point in (starts or {}).items():
+        others = [k for k in range(len(rings)) if k != i]
+        if i != first and others:
+            parent = min(others, key=lambda k: _closest(rings[k], point)[0])
+            chosen[i] = parent, _closest(rings[parent], point)[1]
+
+    def ways_to(i: int, parent: int) -> list[tuple[float, int, int, int]]:
+        if i not in chosen:
+            return [(d, parent, a, b) for d, a, b in _connections(rings[parent], rings[i])]
+        if chosen[i][0] != parent:
+            return []
+        a = chosen[i][1]
+        moves = [q - p[a] for p, q in _sides(rings[parent], rings[i])]
+        distance = np.maximum(*(np.hypot(*move.T) for move in moves)) + np.hypot(
+            *(moves[0] - moves[1]).T
+        )
+        return [(float(d), parent, a, b) for b, d in enumerate(distance)]
+
+    root = _Node(first, at)
     placed = {first: root}
-    joints: list[RingPair] = []
-    options = {
-        i: [(d, first, a, b) for d, a, b in _connections(rings[first], rings[i])]
-        for i in range(len(rings))
-        if i != first
-    }
+    joints: list[Joint] = []
+    options = {i: ways_to(i, first) for i in range(len(rings)) if i != first}
     while options:
         found: tuple[float, int, int, int, int] | None = None
         for i, choices in options.items():
             for d, parent, a, b in sorted(choices):
                 if found and d >= found[0]:
                     break
-                if free((parent, a), (i, b)):
+                if clear(between((parent, a), (i, b))):
                     found = (d, i, parent, a, b)
                     break
         if not found:
             raise NoRoute(
-                "The wire cannot reach every outline of this shape without cutting into the part."
+                "The wire cannot reach a hole from the chosen point without cutting into "
+                "something else. Choose another point."
+                if any(i in chosen for i in options)
+                else "The wire cannot reach every outline of this shape without cutting into "
+                "the part."
             )
         _, i, parent, a, b = found
         placed[i] = _Node(i, b)
         placed[parent].children.append((a, placed[i]))
-        ends = [np.stack([p[a], q[b]]) for p, q in _sides(rings[parent], rings[i])]
-        joints.append(RingPair(ends[0], ends[1]))
+        joints.append(Joint(i, between((parent, a), (i, b))))
         del options[i]
         for j in options:
-            options[j] += [(d, i, p, q) for d, p, q in _connections(rings[i], rings[j])]
+            options[j] += ways_to(j, i)
 
     left: list[Array] = []
     right: list[Array] = []
@@ -134,4 +236,11 @@ def plan_route(rings: Sequence[RingPair]) -> Route:
                     right.append(ring.right[i])
 
     walk(root)
-    return Route(np.array(left), np.array(right), sum(ring.hole for ring in rings), tuple(joints))
+    # Both ends arrive together. Otherwise the one with the shorter way would creep towards the
+    # part and melt it.
+    ways_in = []
+    for path, way in ((left, approach.left), (right, approach.right)):
+        length = float(np.hypot(*(way[1] - way[0])))
+        near = way[1] + (way[0] - way[1]) * min(1.0, _APPROACH_MM / max(length, 1e-9))
+        ways_in.append(np.vstack([way[0], near, np.array(path), near, way[0]]))
+    return Route(ways_in[0], ways_in[1], sum(ring.hole for ring in rings), tuple(joints), approach)

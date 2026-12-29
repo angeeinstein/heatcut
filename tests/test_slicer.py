@@ -20,7 +20,7 @@ from heatcut.simulator.virtual_cut import CutResult, cut_program
 from heatcut.slicer import SliceRequest, SliceResult, SlicerService, parse_airfoil, to_job
 from heatcut.slicer.contours import RingPair, pair_rings
 from heatcut.slicer.engine import inspect_step, slice_part
-from heatcut.slicer.route import plan_route
+from heatcut.slicer.route import Outside, plan_route
 
 KERF = 0.8
 
@@ -135,6 +135,84 @@ def test_holes_are_cut_through_a_slit(machine: MachineConfig, files: Path) -> No
         core = done.piece_like(face, Polygon(side).buffer(-KERF))
         assert core is not None
         assert worst(core.buffer(KERF), Polygon(side)) < 0.15
+
+
+def middle_of_left_end(result: SliceResult) -> Any:
+    points = np.vstack([ring.left for ring in result.target])
+    return (points.min(axis=0) + points.max(axis=0)) / 2
+
+
+@pytest.mark.parametrize(
+    ("entry", "side"),
+    [((-120, 0), "front"), ((120, 0), "back"), ((0, 15), "top")],
+)
+def test_the_wire_enters_where_asked(
+    entry: tuple[float, float], side: str, machine: MachineConfig, files: Path
+) -> None:
+    asked = request(step("drilled_wing"), entry=entry)
+    result = slice_part(asked, machine, files)
+    assert result.ok, result.checks
+    block = result.block
+    x, z = result.path_left[0]
+    assert (x, z) == result.path_left[-1]
+    assert (x < block.x) == (side == "front")
+    assert (x > block.x + block.length) == (side == "back")
+    assert (z > block.height) == (side == "top")
+    assert math.dist(result.entry[0], middle_of_left_end(result) + entry) < 8
+    done = cut(asked, result, machine, kerf=KERF)
+    for face, t in (("left", 0.0), ("right", 1.0)):
+        wing = Polygon(result.foam_target[0].left if t == 0 else result.foam_target[0].right)
+        piece = done.piece_like(face, wing)
+        assert piece is not None
+        assert wing.buffer(-0.5).buffer(0.5).difference(piece.convex_hull.buffer(0.06)).area < 0.1
+
+
+@pytest.mark.parametrize("above", [True, False])
+def test_the_slit_to_a_hole_begins_where_asked(
+    above: bool, machine: MachineConfig, files: Path
+) -> None:
+    start = (50.0, 15.0 if above else -15.0)
+    asked = request(step("drilled_wing"), hole_entries=[{"hole": 1, "start": start}])
+    result = slice_part(asked, machine, files)
+    assert result.ok, result.checks
+    (slit,) = result.slits
+    assert slit.hole == 1 and result.target[1].hole
+    centre = np.mean(result.target[1].left, axis=0)
+    assert (slit.left[0][1] > centre[1]) == above
+    assert (slit.right[0][1] > centre[1]) == above
+    assert math.dist(slit.left[0], middle_of_left_end(result) + start) < 6
+    done = cut(asked, result, machine, kerf=KERF)
+    core = done.piece_like("left", Polygon(result.foam_target[1].left).buffer(-KERF))
+    assert core is not None
+
+    # The point belongs to the part, so another block changes nothing.
+    block = {"x": 500, "length": 400, "height": 90, "width": 600}
+    moved = slice_part(
+        request(asked.shape.model_dump(), hole_entries=asked.hole_entries, block=block),
+        machine,
+        files,
+    )
+    shift = np.array(moved.target[0].left[0]) - result.target[0].left[0]
+    assert np.allclose(np.array(moved.slits[0].left) - shift, slit.left, atol=0.01)
+
+
+def test_entries_that_do_not_work(machine: MachineConfig, files: Path) -> None:
+    def square(x: float, half: float) -> list[tuple[float, float]]:
+        return [(x - half, -half), (x + half, -half), (x + half, half), (x - half, half)]
+
+    shape = {"kind": "outline", "rings": [square(0, 40), square(-20, 8), square(10, 8)]}
+    block = {"x": 300, "length": 200, "height": 100, "width": 500}
+
+    def route_error(**changes: Any) -> bool:
+        result = slice_part(request(shape, block=block, **changes), machine, files)
+        return any(c.id == "route" and c.level == "error" for c in result.checks)
+
+    assert not route_error()
+    # From one hole to the next is fine, both waiting for each other is not.
+    assert not route_error(hole_entries=[{"hole": 1, "start": (2, 0)}])
+    assert route_error(hole_entries=[{"hole": 1, "start": (2, 0)}, {"hole": 2, "start": (-12, 0)}])
+    assert route_error(entry=(-12, 0))  # inside a hole
+    assert not route_error(hole_entries=[{"hole": 7, "start": (0, 0)}])
 
 
 def test_several_outlines_in_one_cut(machine: MachineConfig, files: Path) -> None:
@@ -321,9 +399,11 @@ def test_route_crosses_no_outline() -> None:
         return RingPair(points, points, hole)
 
     rings = [ring(0, 0, 20), ring(0, 0, 12, True), ring(50, 10, 20), ring(100, -5, 20)]
-    route = plan_route(rings)
+    route = plan_route(rings, Outside(-40, 140, 60))
     assert route.slits == 1
-    assert np.allclose(route.left[0], route.left[-1])
+    assert np.allclose(route.left[0], (-40, route.left[2][1])) and np.allclose(
+        route.left[0], route.left[-1]
+    )
     path = shapely.LineString(route.left)
     for r in (rings[0], rings[2], rings[3]):
         inside = path.intersection(Polygon(r.left).buffer(-0.05)).length
