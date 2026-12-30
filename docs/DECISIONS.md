@@ -459,3 +459,18 @@ Agreed with the owner, who had looked for this in *Open file* and found the smal
 - To find them, the parts are placed once in the highest possible block (`leave_out`), before the
   search for a good arrangement. So a new part never pushes out an older one, unless more parts fit
   that way.
+
+## 2026-12-30: The simulator describes the foam in a thread
+
+Owner's report: a cut with three parts paused by itself from about 84 % on and then lost the
+connection, at normal speed as well.
+
+- With every cut, the outlines get more points. Describing the foam for the 3D view took up to 0.9 s
+  on a fast computer, and nothing else ran meanwhile: no heartbeat was read and no status answered.
+  Above `heater.link_timeout` this looks like a lost connection, so the cut stopped as it should.
+- The timeout stays as it is. The description now runs in a thread on a copy of the foam, so the view
+  may be a moment behind the wire, but the machine connection never waits for it.
+- Most of the time went into looking for slits, which only the test cut needs. It now works on
+  outlines simplified to 0.01 mm.
+- Cut slots are taken out of the foam 50 at a time. One by one, they slowed the simulated machine down
+  when its time runs faster.

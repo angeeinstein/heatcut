@@ -20,6 +20,8 @@ from heatcut.simulator.foam_view import describe
 from heatcut.simulator.server import MAX_TIME_FACTOR, SimulatorServer
 
 _UPDATE_INTERVAL = 0.05
+_FOAM_WAIT = 1.0
+"""Longest time in s that HeatCut's view waits for the newest foam. Then it gets the last one."""
 _STATIC = Path(__file__).with_name("static")
 
 
@@ -155,6 +157,36 @@ def apply(server: SimulatorServer, action: Action) -> None:
         server.block_link(action.value)
 
 
+class _FoamView:
+    """Describes the foam in a thread.
+
+    With much foam cut this takes long, and the event loop must go on answering HeatCut:
+    without an answer within `heater.link_timeout` the cut is stopped.
+    """
+
+    def __init__(self, server: SimulatorServer) -> None:
+        self._server = server
+        self._work: asyncio.Task[None] | None = None
+        self.latest: tuple[int, dict[str, Any]] | None = None
+        """What was described last, with its number of changes."""
+
+    @property
+    def current(self) -> bool:
+        return self.latest is not None and self.latest[0] == self._server.controller.cutting.changes
+
+    async def update(self) -> None:
+        """Describe the foam as it is now, or wait for the description that is in work."""
+        if self._work is None or self._work.done():
+            if self.current:
+                return
+            self._work = asyncio.create_task(self._describe())
+        await asyncio.shield(self._work)
+
+    async def _describe(self) -> None:
+        foam = self._server.controller.cutting.snapshot()
+        self.latest = foam.changes, await asyncio.to_thread(describe, foam)
+
+
 def create_app(server: SimulatorServer) -> FastAPI:
     app = FastAPI(title="HeatCut simulator", docs_url=None, redoc_url=None)
 
@@ -176,20 +208,23 @@ def create_app(server: SimulatorServer) -> FastAPI:
 
     @app.get("/api/foam")
     async def get_foam() -> dict[str, Any]:
-        return describe(server.controller.cutting)
+        return await asyncio.to_thread(describe, server.controller.cutting.snapshot())
 
-    described: tuple[int, dict[str, Any]] | None = None
+    foam_view = _FoamView(server)
 
     @app.get("/api/live")
     async def live(known: int = -1) -> dict[str, Any]:
-        """For HeatCut's own view. `foam` is left out if the state `known` is still right."""
-        nonlocal described
-        changes = server.controller.cutting.changes
-        foam = None
-        if changes != known:
-            if described is None or described[0] != changes:
-                described = (changes, describe(server.controller.cutting))
-            foam = described[1]
+        """For HeatCut's own view. `foam` is left out if there is nothing newer than `known`.
+
+        `changes` belongs to the foam in the answer, which may be a little behind the wire.
+        """
+        if server.controller.cutting.changes != known:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(_FOAM_WAIT):
+                    await foam_view.update()
+        changes, foam = known, None
+        if foam_view.latest and foam_view.latest[0] != known:
+            changes, foam = foam_view.latest
         return {"time_factor": server.time_factor, "changes": changes, "foam": foam}
 
     @app.put("/api/time-factor", status_code=204)

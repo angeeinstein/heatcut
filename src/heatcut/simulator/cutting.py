@@ -12,6 +12,7 @@ All of this is ground truth. The controller side must never use it.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -40,6 +41,8 @@ _CELL = 0.5
 _MARGIN = 5.0
 _SLIVER_MM2 = 1.0
 _ROUNDNESS = 16
+_SLOTS_AT_ONCE = 50
+"""So many slots are cut out of the foam together, because each time takes long."""
 _FREE_RETURN = 50.0
 """Rate in 1/s at which a wire without contact swings back to a straight line."""
 _SLOT_SHAPE = math.pi / 2
@@ -133,6 +136,8 @@ class _Section:
         self.temperature = AMBIENT_C
         self.wire: Point | None = None
         self._removed: BaseGeometry = Polygon()
+        self._slots: list[BaseGeometry] = []
+        """Finished, but not part of `_removed` yet."""
         self._slot: list[Point] = []
         self._slot_width = 0.0
         self._cells: set[tuple[int, int]] = set()
@@ -187,11 +192,26 @@ class _Section:
             return
         shape = LineString(self._slot * 2 if len(self._slot) == 1 else self._slot)
         slot = shape.simplify(0.002).buffer(self._slot_width / 2, quad_segs=_ROUNDNESS)
-        self._removed = self._removed.union(slot)
+        self._slots.append(slot)
         self._slot = []
+        if len(self._slots) >= _SLOTS_AT_ONCE:
+            self._merge_slots()
+
+    def _merge_slots(self) -> None:
+        if self._slots:
+            self._removed = shapely.union_all([self._removed, *self._slots])
+            self._slots = []
+
+    def snapshot(self) -> _Section:
+        """The foam as it is now. Not meant for cutting on."""
+        self._finish_slot()
+        frozen = copy.copy(self)
+        frozen._slots = list(self._slots)
+        return frozen
 
     def pieces(self) -> list[Polygon]:
         self._finish_slot()
+        self._merge_slots()
         if self._removed.is_empty:
             return [self.outline]
         return _polygons(self.outline.difference(self._removed))
@@ -433,6 +453,12 @@ class Cutting:
 
     # --- Results ---
 
+    def snapshot(self) -> Cutting:
+        """The foam as it is now. Its results can be worked out in another thread."""
+        frozen = copy.copy(self)
+        frozen._sections = [section.snapshot() for section in self._sections]
+        return frozen
+
     def cross_sections(self) -> list[list[Polygon]]:
         """Foam that is left on the left face, in the middle and on the right face."""
         return [section.pieces() for section in self._sections]
@@ -525,6 +551,8 @@ class Measured:
 
 _SLIT_MM = 3.5
 """Anything wider is not a slit."""
+_SLIT_SIMPLIFY = 0.01
+"""Melted curves have thousands of points, and widening them all takes far too long."""
 
 
 def measure(sections: Sequence[Sequence[Polygon]]) -> Measured:
@@ -557,10 +585,11 @@ def measure(sections: Sequence[Sequence[Polygon]]) -> Measured:
 def _slits(block: Polygon) -> list[tuple[float, float]]:
     """Height and depth of narrow slots that begin at the front or the back."""
     half = _SLIT_MM / 2
-    closed = block.buffer(half, join_style="mitre").buffer(-half, join_style="mitre")
+    outline = block.simplify(_SLIT_SIMPLIFY)
+    closed = outline.buffer(half, join_style="mitre").buffer(-half, join_style="mitre")
     x0, _, x1, _ = block.bounds
     found = []
-    for slot in _polygons(closed.difference(block)):
+    for slot in _polygons(closed.difference(outline)):
         a, low, b, high = slot.bounds
         if high - low < _SLIT_MM and b - a > _SLIT_MM and (a < x0 + 0.1 or b > x1 - 0.1):
             found.append(((low + high) / 2, b - a))

@@ -1,11 +1,17 @@
 import asyncio
+import threading
 from collections.abc import Awaitable, Callable
+from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from heatcut.axes import AxisPosition
+from heatcut.simulator import view
 from heatcut.simulator.controller import Controller
+from heatcut.simulator.cutting import Cutting, FoamBlock
+from heatcut.simulator.foam_view import describe
 from heatcut.simulator.server import SimulatorServer
 from heatcut.simulator.view import create_app
 
@@ -132,3 +138,36 @@ def test_new_foam_comes_with_a_new_wire_only_if_it_was_overstretched() -> None:
     assert mechanics.wire_broken
     server.place_foam(None)
     assert not mechanics.wire_broken
+
+
+def test_machine_answers_while_the_foam_is_described(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Otherwise a cut with many pieces loses its connection."""
+    go_on = threading.Event()
+
+    def slow(cutting: Cutting) -> dict[str, Any]:
+        go_on.wait(5)
+        return describe(cutting)
+
+    monkeypatch.setattr(view, "describe", slow)
+    monkeypatch.setattr(view, "_FOAM_WAIT", 0.05)
+
+    async def check(server: SimulatorServer, port: int) -> None:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        await line(reader)
+        server.place_foam(FoamBlock(x=100, length=200, height=100, width=600))
+        transport = httpx.ASGITransport(create_app(server))
+        async with httpx.AsyncClient(transport=transport, base_url="http://simulator") as client:
+            answer = (await client.get("/api/live?known=-1")).json()
+            assert (answer["changes"], answer["foam"]) == (-1, None)
+            writer.write(b"?")
+            assert (await line(reader)).startswith("<Alarm")
+            assert not go_on.is_set()
+            go_on.set()
+            while not (answer := (await client.get("/api/live?known=-1")).json())["foam"]:
+                await asyncio.sleep(0.01)
+            assert answer["changes"] == 1
+            assert answer["foam"]["block"]["length"] == 200
+            assert (await client.get("/api/live?known=1")).json()["foam"] is None
+        writer.close()
+
+    run(check)
