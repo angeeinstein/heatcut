@@ -280,7 +280,7 @@ export interface Library {
 
 export type Jog = { distance: Partial<Position>; speed: number };
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   const raw = body === undefined || body instanceof Blob;
   try {
@@ -288,8 +288,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       method,
       headers: raw ? undefined : { 'Content-Type': 'application/json' },
       body: raw ? body : JSON.stringify(body),
+      signal,
     });
   } catch {
+    signal?.throwIfAborted();
     throw new Error('HeatCut itself does not answer.');
   }
   setRemaining(Number(response.headers.get('X-Admin-Seconds') ?? 0));
@@ -297,7 +299,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const { detail, code } = ((await response.json().catch(() => null)) ?? {}) as { detail?: unknown; code?: string };
     if (code === 'admin_required') {
       await askForPin();
-      return request(method, path, body);
+      return request(method, path, body, signal);
     }
     throw new Error(typeof detail === 'string' ? detail : 'Please check the values you entered.');
   }
@@ -306,7 +308,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const get = <T,>(path: string) => request<T>('GET', path);
 export const put = (path: string, body: unknown) => request<void>('PUT', path, body);
-export const post = <T = void,>(path: string, body?: unknown) => request<T>('POST', path, body);
+/** Abort the signal when the answer is no longer needed, so that HeatCut does not work it out for nothing. */
+export const post = <T = void,>(path: string, body?: unknown, signal?: AbortSignal) => request<T>('POST', path, body, signal);
 export const remove = (path: string) => request<void>('DELETE', path);
 
 /** Fetches a file from a USB stick in HeatCut's computer, as if it had been chosen on this device. */

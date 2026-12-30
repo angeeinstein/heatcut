@@ -6,10 +6,10 @@ import asyncio
 import contextlib
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Coroutine
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 from urllib.parse import urlsplit
 
 import anyio
@@ -40,6 +40,8 @@ from heatcut.slicer import FoamTest, SliceResult, parse_airfoil
 from heatcut.slicer.models import AirfoilPoints, ArrangeRequest, Drawing
 
 SEND_TIMEOUT_S = 2.0
+
+T = TypeVar("T")
 
 
 class _Model(BaseModel):
@@ -176,6 +178,22 @@ def _update_message(updater: Updater) -> dict[str, Any]:
         "restart_needed": updater.restart_needed,
         "check": updater.check().model_dump(exclude={"commits"}),
     }
+
+
+class _Gone(Exception):
+    """The browser does not wait for the answer any more."""
+
+
+async def _while_wanted(request: Request, work: Coroutine[Any, Any, T]) -> T:
+    """Give up as soon as the browser cancels the request, because its settings changed again."""
+    task = asyncio.create_task(work)
+    try:
+        while not (await asyncio.wait({task}, timeout=0.2))[0]:
+            if await request.is_disconnected():
+                raise _Gone
+        return task.result()
+    finally:
+        task.cancel()
 
 
 def _slice_message(request: CutRequest, result: SliceResult) -> dict[str, Any]:
@@ -359,9 +377,9 @@ def _routes(core: Core) -> APIRouter:
         return _slice_message(*core.started) if core.started else None
 
     @router.post("/job/preview")
-    async def preview(spec: CutRequest) -> dict[str, Any]:
+    async def preview(spec: CutRequest, request: Request) -> dict[str, Any]:
         """Also answers if the job cannot be cut: the checks say why."""
-        return _slice_message(spec, await core.slice(spec))
+        return _slice_message(spec, await _while_wanted(request, core.slice(spec)))
 
     @router.post("/job/arrange")
     async def arrange(asked: ArrangeRequest) -> dict[str, Any]:
@@ -378,9 +396,9 @@ def _routes(core: Core) -> APIRouter:
         return {"gcode": build_program(await core.job(spec), controller.config).gcode}
 
     @router.post("/job/ready")
-    async def ready(spec: CutRequest) -> dict[str, str | None]:
+    async def ready(spec: CutRequest, request: Request) -> dict[str, str | None]:
         """What stops this job from being started now, apart from the machine's state."""
-        job = await core.job(spec)
+        job = await _while_wanted(request, core.job(spec))
         status = controller.status
         return {"blocked": blocked_approach(job, status.position) if status else None}
 
@@ -572,6 +590,10 @@ def create_app(core: Core, frontend: Path | None = None) -> FastAPI:
     @app.exception_handler(JobError)
     async def wrong_input(request: Request, error: Exception) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=422)
+
+    @app.exception_handler(_Gone)
+    async def gone(request: Request, error: Exception) -> Response:
+        return Response(status_code=499)  # nobody reads it
 
     @app.exception_handler(UsbError)
     @app.exception_handler(CommandRejected)
