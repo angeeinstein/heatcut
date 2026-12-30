@@ -275,6 +275,15 @@ class ArrangeRequest(_Model):
     """Parts may be turned around on the table and upside down to save foam."""
     spacing: Annotated[float, Field(ge=0, le=100)] = 5
     """Foam between two parts in mm, melted gaps included."""
+    leave_out: bool = False
+    """Go on without parts that find no room, instead of refusing all of them."""
+
+
+class Arranged(_Model):
+    request: SliceRequest
+    """With new places, and without the parts that were left out."""
+    left_out: tuple[int, ...] = ()
+    """Counted as in the request that was sent."""
 
 
 class Check(_Model):

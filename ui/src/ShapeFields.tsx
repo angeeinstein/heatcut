@@ -63,7 +63,11 @@ function DrawingFields({ shape, onChange }: { shape: OutlineShape; onChange: (sh
         <NumberField label="Length" unit="mm" value={shown(0)} onChange={scaled(0)} />
         <NumberField label="Height" unit="mm" value={shown(1)} onChange={scaled(1)} />
       </div>
-      <button className="btn" onClick={() => pickFile('.dxf,.svg', (file) => void run(async () => onChange((await readDrawing(file)).shape)))}>
+      <button className="btn" onClick={() => pickFile('.dxf,.svg', (file) => void run(async () => {
+        const { shape, ignored } = await readDrawing(file);
+        onChange(shape);
+        if (ignored) showError(`Left out of the drawing: ${ignored}.`);
+      }))}>
         <Icon path={mdiFileUploadOutline} />Another drawing
       </button>
     </>

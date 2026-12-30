@@ -141,7 +141,7 @@ uv run ruff check
 - `src/heatcut/app/gcode.py`: G-code that the user types, for the console and the quick actions
 - `src/heatcut/app/`: supervision of the machine, web API, start and stop of the simulator
 - `tools/usb_stick.py`, `src/heatcut/app/usb.py`: USB sticks in the computer that runs HeatCut
-- `ui/src/files.tsx`: use `pickFile` wherever a file is opened, so that it also works from those sticks
+- `ui/src/files.tsx`: use `pickFile` or `pickFiles` wherever files are opened, so that it also works from those sticks
 - `install.sh`, `heatcut`, `ansible/`, `tools/update_job.py`: installer, updates, restart and shutdown; check changes with `shellcheck install.sh heatcut`
   and `ansible-lint -c ansible/ansible-lint.yml ansible/site.yml`
 - `ui/`: browser interface; `npm run dev` there reloads on every change

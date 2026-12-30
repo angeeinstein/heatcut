@@ -365,7 +365,10 @@ def _routes(core: Core) -> APIRouter:
 
     @router.post("/job/arrange")
     async def arrange(asked: ArrangeRequest) -> dict[str, Any]:
-        """The same job with new places for its parts and a block that fits them."""
+        """The same job with new places for its parts and a block that fits them.
+
+        With `leave_out`, the answer can have fewer parts and says which ones are missing.
+        """
         return (await core.arrange(asked)).model_dump()
 
     @router.post("/job/program")

@@ -430,3 +430,20 @@ the INA228 current sensor, which uses grblHAL's I2C functions.
 - It is tested in grblHAL's own PC simulator, with a pretended cutter around it and HeatCut's real
   connection in front of it. That simulator loses interrupts which a real chip keeps, and is slow to read
   its serial port while nothing moves, so our build script repairs both in its copy.
+
+## 2026-12-30: Several files opened together share one block
+
+Agreed with the owner, who had looked for this in *Open file* and found the small *Add* late.
+
+- *Open file*, *Add parts*, the USB stick and dropping files anywhere on the window all take several
+  files. In Prepare, *Open file* asks whether they join the block or become a new project; dropped files
+  join it. Parts that are already in the block stay where they are.
+- A file that cannot be cut does not stop the others. A dialog names it. If it is the only one, it is
+  still opened as a project, because the settings there may help.
+- Parts without room stay in the project's list (`Project.waiting`), marked "doesn't fit", and are not
+  cut. They are not in the request for the slicer, so nothing else has to know about them.
+  *Arrange to save foam* tries them again, and one button puts them into a new project. Spreading
+  parts over several blocks automatically may come later.
+- To find them, the parts are placed once in the highest possible block (`leave_out`), before the
+  search for a good arrangement. So a new part never pushes out an older one, unless more parts fit
+  that way.
