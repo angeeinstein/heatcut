@@ -94,11 +94,12 @@ export function NumberField(props: {
 export function Seg<T extends string | number>(props: {
   label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void;
   className?: string; disabled?: boolean;
+  alerts?: Partial<Record<T, string>>; // why these should be looked at, which makes them pulse
 }) {
   return (
     <div className={props.className ?? 'seg'} role="group" aria-label={props.label}>
       {props.options.map(([value, name]) => (
-        <button key={value} aria-pressed={value === props.value} disabled={props.disabled} onClick={() => props.onChange(value)}>
+        <button key={value} aria-pressed={value === props.value} className={props.alerts?.[value] && 'alert'} title={props.alerts?.[value]} disabled={props.disabled} onClick={() => props.onChange(value)}>
           {name}
         </button>
       ))}

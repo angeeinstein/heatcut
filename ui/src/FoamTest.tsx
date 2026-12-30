@@ -7,7 +7,7 @@ import { CutDialog } from './CutDialog';
 import { PACES } from './paces';
 import { Dialog, Field, Icon, NumberField, sketch } from './parts';
 import { NeedsPin } from './Pin';
-import { Checks, CutBar, Preview, type View } from './Prepare';
+import { Checks, Preview, type View } from './Prepare';
 import { go, run, useStore, watchFoam } from './store';
 
 const specOf = (shape: FoamTest, block: Block): JobSpec => ({
@@ -164,9 +164,7 @@ export function FoamTestEditor({ project, test }: { project: Project; test: Foam
           <div className="pad"><BlockFields block={block} onChange={setBlock} /></div>
         </section>
       </div>
-      <Preview spec={spec} job={job} current={!busy && !error} view={view} setView={setView} views={['shape', 'cut', 'code']}>
-        <CutBar job={job} error={error} busy={busy} onCut={() => setAsking(true)} />
-      </Preview>
+      <Preview spec={spec} job={job} project={project.id} error={error} busy={busy} onCut={() => setAsking(true)} view={view} setView={setView} views={['shape', 'cut', 'code']} />
       <div className="stack">
         <Measurements key={shape.strips.length} project={project} test={shape} width={spec.block.width} job={job} />
         <Checks spec={spec} job={job} error={error} busy={busy} />

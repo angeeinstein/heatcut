@@ -42,7 +42,7 @@ export function LayoutView({ spec, job, active, onActive, onMove }: {
   return (
     <>
       <svg
-        ref={svg} className="view3d tall end" viewBox={view.join(' ')} role="img" aria-label="Left side of the block with its parts"
+        ref={svg} className="view3d tall end parts" viewBox={view.join(' ')} role="img" aria-label="Left side of the block with its parts"
         style={spec.gcode ? { pointerEvents: 'none' } : undefined}
         onPointerMove={(e) => {
           if (!drag) return;

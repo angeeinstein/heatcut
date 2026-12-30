@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   mdiAlertOutline, mdiAirplane, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
@@ -229,9 +228,7 @@ function Editor({ project }: { project: Project }) {
         </section>
         {spec.cut !== 'ends' && <EntryPanel show={view === 'entry'} spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />}
       </fieldset>
-      <Preview spec={spec} job={job} current={checked === spec && !error} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)}>
-        <CutBar job={job} error={error} busy={checked !== spec} onCut={() => setAsking(true)} />
-      </Preview>
+      <Preview spec={spec} job={job} project={project.id} error={error} busy={checked !== spec} onCut={() => setAsking(true)} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)} />
       <div className="stack">
         {single && stepsOf(job?.panels ?? []).length > 1 && <fieldset disabled={edited}><BlocksPanel project={project} spec={spec} job={job} onPick={pickCut} /></fieldset>}
         <section className="panel" aria-label="Cutting">
@@ -365,17 +362,19 @@ export function Checks(props: { spec: JobSpec; job: Job | null; error: string | 
 }
 
 /** Stays below the preview, so that starting the cut never needs scrolling. */
-export function CutBar({ job, error, busy, onCut }: { job: Job | null; error: string | null; busy: boolean; onCut: () => void }) {
+function CutBar({ job, error, busy, warned, onCut, onSimulate }: {
+  job: Job | null; error: string | null; busy: boolean; warned: boolean; onCut: () => void; onSimulate?: () => void;
+}) {
   const machine = reasonNotReady(useStore((s) => s.live?.machine?.state));
   const problem = error ?? job?.checks.find((check) => check.level === 'error')?.text;
-  const warnings = job?.checks.filter((check) => check.level === 'warning').length ?? 0;
   const [icon, tone, text] = problem ? [mdiAlertOutline, 'er', problem]
     : busy || !job ? [mdiInformationOutline, 'mut', 'Working out the cut…']
     : machine ? [mdiAlertOutline, 'heat', machine]
-    : [mdiCheckCircleOutline, 'ok', `Ready, about ${duration(job.cutting_time)}${warnings ? `. ${warnings === 1 ? 'One warning' : `${warnings} warnings`} under Checks` : ''}`];
+    : [...(warned ? [mdiAlertOutline, 'heat'] : [mdiCheckCircleOutline, 'ok']), `Ready, ${duration(job.cutting_time)}`];
   return (
     <div className="row pad bt cutbar">
       <span className={tone}><Icon path={icon} /></span><span className="two" style={{ flex: 1 }}>{text}</span>
+      {onSimulate && <button className="btn" disabled={!!error || busy || !job || job.times.length < 2} onClick={onSimulate}>Simulate</button>}
       <button className="btn pri" disabled={!!problem || busy || !!machine} onClick={onCut}>Cut this block</button>
     </div>
   );
@@ -391,11 +390,42 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-const VIEWS: readonly (readonly [View, string])[] = [['shape', 'Shape'], ['layout', 'Layout'], ['entry', 'Entry'], ['cut', 'Cut'], ['code', 'G-code']];
+/** The tabs. Parts can be seen in 3D ('shape') or from the side ('layout'). */
+const TABS: readonly (readonly [View, string])[] = [['shape', 'Parts'], ['entry', 'Entry'], ['cut', 'Simulate'], ['code', 'G-code']];
+const LOOKS = [['shape', '3D'], ['layout', 'Side view']] as const;
 const ignore = () => {};
 
-export function Preview(props: { spec: JobSpec; job: Job | null; current: boolean; view: View; setView: (view: View) => void; views?: View[]; onEdit?: () => void; children: ReactNode; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
-  const { job, view } = props;
+/** Where to look when one of these checks is not fine. The others have nothing to see or to change in a view. */
+const SHOWN_IN: Record<string, View> = { slits: 'entry', route: 'entry', parts: 'layout', block: 'layout' };
+const seenIn = new Map<string, Set<string>>(); // by project, until the page is loaded again
+
+/** Views that need a look, until they were opened, and whether any warning was not looked at. */
+function useAlerts(project: string, spec: JobSpec, job: Job | null, view: View, views: View[]) {
+  const [, redraw] = useState(0);
+  const seen = seenIn.get(project) ?? new Set<string>();
+  const chosen = !!job && job.slits.every((slit) => spec.hole_entries?.some((entry) => entry.hole === slit.hole));
+  const open = spec.gcode ? [] : (job?.checks ?? []).filter(({ id, level, text }) => level !== 'ok' && !seen.has(text) && !(id === 'slits' && chosen));
+  const looked = open.filter(({ id }) => SHOWN_IN[id] === view).map(({ text }) => text).join('\n');
+  useEffect(() => {
+    if (!looked) return;
+    seenIn.set(project, new Set([...(seenIn.get(project) ?? []), ...looked.split('\n')]));
+    redraw((n) => n + 1);
+  }, [project, looked]);
+  const alerts: Partial<Record<View, string>> = {};
+  for (const { id, text } of open) {
+    const where = SHOWN_IN[id];
+    if (where && where !== view && views.includes(where)) alerts[where] ??= text;
+  }
+  return { alerts, warned: open.some(({ level }) => level === 'warning') || !!spec.gcode };
+}
+
+export function Preview(props: { spec: JobSpec; job: Job | null; project: string; error: string | null; busy: boolean; onCut: () => void; view: View; setView: (view: View) => void; views?: View[]; onEdit?: () => void; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
+  const { job, view, setView, spec, error, busy } = props;
+  const views = (props.views ?? ['shape', 'layout', 'entry', 'cut', 'code']).filter((name) => spec.cut !== 'ends' || (name !== 'entry' && name !== 'layout'));
+  const { alerts, warned } = useAlerts(props.project, spec, job, view, views);
+  const inParts = view === 'shape' || view === 'layout';
+  const [look, setLook] = useState<View>('shape'); // how the parts were seen last
+  useEffect(() => { if (inParts) setLook(view); }, [inParts, view]);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const params = useStore((s) => s.info?.params);
@@ -430,15 +460,27 @@ export function Preview(props: { spec: JobSpec; job: Job | null; current: boolea
     return Math.hypot(on(b, 'x') - on(a, 'x'), on(b, 'z') - on(a, 'z')) / (job.times[at.index + 1]! - job.times[at.index]!);
   };
 
+  const simulate = () => { setTime(0); setPlaying(true); setView('cut'); };
+  const open = (tab: View) => {
+    if (tab === 'cut' && view !== 'cut' && time === 0) simulate();
+    else if (tab !== 'shape') setView(tab);
+    else if (!inParts) setView(views.includes(look) ? look : 'shape');
+  };
+
   return (
     <section className="panel" aria-label="Preview">
       <header className="ph">
         <Icon path={mdiCubeScan} className="hs" /><h2 className="hs">Preview</h2><span className="sp hs" />
         <div className="views">
-          <Seg label="View" value={view} onChange={props.setView} options={VIEWS.filter(([name]) => (!props.views || props.views.includes(name)) && (props.spec.cut !== 'ends' || (name !== 'entry' && name !== 'layout')))} />
+          <Seg
+            label="View" value={inParts ? 'shape' : view} onChange={open} options={TABS.filter(([name]) => views.includes(name))}
+            alerts={{ ...alerts, shape: inParts ? undefined : alerts.layout }}
+          />
         </div>
       </header>
-      {view === 'code' ? <Code spec={props.spec} ready={props.current && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
+      <div className="stage">
+      {inParts && views.includes('layout') && <Seg className="seg look" label="Look at the parts" value={view} onChange={setView} options={LOOKS} alerts={alerts} />}
+      {view === 'code' ? <Code spec={props.spec} ready={!busy && !error && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
         : view === 'layout' ? <LayoutView spec={props.spec} job={job} active={props.active ?? 0} onActive={props.onActive ?? ignore} onMove={props.onMove ?? ignore} />
         : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked ?? null} onPick={props.onPick ?? ignore} onChange={props.onChange ?? ignore} /> : (
         <MachineView
@@ -446,6 +488,7 @@ export function Preview(props: { spec: JobSpec; job: Job | null; current: boolea
           position={view === 'cut' ? at?.position ?? null : null} done={view === 'cut' ? time : 0}
         />
       )}
+      </div>
       {view === 'cut' && job && at && (
         <div className="pad bt">
           <div className="row">
@@ -463,7 +506,7 @@ export function Preview(props: { spec: JobSpec; job: Job | null; current: boolea
           </div>
         </div>
       )}
-      {props.children}
+      <CutBar job={job} error={error} busy={busy} warned={warned} onCut={props.onCut} onSimulate={view === 'cut' ? undefined : simulate} />
     </section>
   );
 }
