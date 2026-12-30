@@ -28,7 +28,11 @@ export function CutDialog({ spec: planned, project, onClose }: Cut & { onClose: 
 
   useEffect(() => {
     let current = true;
-    Promise.all([post<Job>('/job/preview', spec), post<{ blocked: string | null }>('/job/ready', spec)]).then(
+    const old = new AbortController();
+    setProblem(null);
+    Promise.all([
+      post<Job>('/job/preview', spec, old.signal), post<{ blocked: string | null }>('/job/ready', spec, old.signal),
+    ]).then(
       ([preview, { blocked }]) => {
         if (!current) return;
         setSliced({ job: preview, from: spec });
@@ -36,11 +40,13 @@ export function CutDialog({ spec: planned, project, onClose }: Cut & { onClose: 
       },
       (error: Error) => current && setProblem(error.message),
     );
-    return () => { current = false; };
+    return () => { current = false; old.abort(); };
   }, [spec, state, position]);
 
   const block = job?.block ?? spec.block;
   const wait = action !== null ? `Wait until “${action}” has ended.` : reasonNotReady(state);
+  // Why the button cannot be used yet. It stands beside it, so that nothing moves when it goes away.
+  const hint = problem ?? wait ? '' : !job ? 'Working out the cut…' : !placed && !simulated ? 'Tick the box first' : '';
   const start = async () => {
     setStarting(true);
     const query = project ? `?project=${project}` : '';
@@ -67,7 +73,7 @@ export function CutDialog({ spec: planned, project, onClose }: Cut & { onClose: 
         The block is in place and the table is clear
       </label>}
       <div className="row">
-        <span className="sp" />
+        <span className="mut" role="status" style={{ flex: 1 }}>{hint}</span>
         <button className="btn txt" onClick={onClose}>Back</button>
         <button className="btn pri" disabled={(!placed && !simulated) || !job || !!problem || !!wait || starting} onClick={start}>
           {starting ? 'Starting…' : 'Start cut'}

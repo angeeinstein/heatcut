@@ -14,7 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
-from typing import ParamSpec, TypeVar
+from typing import TypeVar
 
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
@@ -30,7 +30,11 @@ log = logging.getLogger(__name__)
 
 TIMEOUT_S = 120.0
 
-P = ParamSpec("P")
+
+class NotNeeded(Exception):
+    """Nobody waits for this result any more, so it was not worked out."""
+
+
 T = TypeVar("T")
 
 
@@ -77,16 +81,20 @@ class SlicerService:
         self._pool: ProcessPoolExecutor | None = None
         self._lock = asyncio.Lock()
 
-    async def _run(self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    async def _run(
+        self, function: Callable[..., T], *args: object, needed: Callable[[], bool] = lambda: True
+    ) -> T:
         # One at a time, so that the time limit counts only the work itself.
         async with self._lock:
+            if not needed():
+                raise NotNeeded
             if self._pool is None:
                 self._pool = ProcessPoolExecutor(
                     max_workers=1,
                     mp_context=multiprocessing.get_context("spawn"),
                     initializer=_start_worker,
                 )
-            future = self._pool.submit(function, *args, **kwargs)
+            future = self._pool.submit(function, *args)
             try:
                 async with asyncio.timeout(self._timeout):
                     return await asyncio.shield(asyncio.wrap_future(future))
@@ -110,9 +118,17 @@ class SlicerService:
         """Raises `JobError` with a message for the user."""
         return await self._run(_inspect, self._files / file)
 
-    async def slice(self, request: SliceRequest, config: MachineConfig) -> SliceResult:
-        """Raises `JobError` with a message for the user."""
-        return await self._run(_slice, request, config, self._files)
+    async def slice(
+        self,
+        request: SliceRequest,
+        config: MachineConfig,
+        needed: Callable[[], bool] = lambda: True,
+    ) -> SliceResult:
+        """Raises `JobError` with a message for the user.
+
+        `needed` is asked when it is this request's turn. If not, it raises `NotNeeded`.
+        """
+        return await self._run(_slice, request, config, self._files, needed=needed)
 
     async def arrange(self, asked: ArrangeRequest, config: MachineConfig) -> SliceRequest:
         """Find places for the parts that need little foam."""

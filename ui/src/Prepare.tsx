@@ -67,9 +67,10 @@ function Editor({ project }: { project: Project }) {
   // Slice after every change, and save it unless the values make no sense.
   useEffect(() => {
     let current = true;
+    const old = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const preview = await post<Job>('/job/preview', spec);
+        const preview = await post<Job>('/job/preview', spec, old.signal);
         if (!current) return;
         setJob(preview);
         setChecked(spec);
@@ -84,6 +85,7 @@ function Editor({ project }: { project: Project }) {
     return () => {
       current = false;
       clearTimeout(timer);
+      old.abort();
     };
     // `project` changes after every save. What is on the screen counts, so do not start again then.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -5,20 +5,24 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 import step_parts
 from fake_controller import FakeController
+from fastapi import Request
 from fastapi.testclient import TestClient
 
-from heatcut.app.api import create_app
+from heatcut.app.api import _Gone, _while_wanted, create_app
 from heatcut.app.core import Core
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Installed
 from heatcut.config import MachineConfig, load_machine_config
+from heatcut.edited import CutRequest
 from heatcut.jobs import naca4
+from heatcut.slicer.service import NotNeeded
 
 JOB = {
     "name": "Disc",
@@ -460,3 +464,62 @@ def test_materials_from_before_get_all_settings(
     [eps] = Core(machine, tmp_path, core.simulator).library.library.materials
     assert (eps.speed, eps.kerf, eps.lag) == (3, 0.8, 0)
     assert eps.careful and eps.fast and eps.careful.speed < 3 < eps.fast.speed
+
+
+async def test_equal_requests_share_one_calculation_and_old_ones_are_skipped(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worked_out: list[float] = []
+    first_runs, go_on = asyncio.Event(), asyncio.Event()
+
+    async def run(function: Any, asked: CutRequest, *args: Any, needed: Any = None) -> Any:
+        async with lock:
+            if not needed():
+                raise NotNeeded
+            worked_out.append(asked.cutting.speed)
+            first_runs.set()
+            await go_on.wait()
+            return SimpleNamespace(speed=asked.cutting.speed)
+
+    lock = asyncio.Lock()
+    monkeypatch.setattr(core._slicer, "_run", run)
+
+    def ask(speed: float) -> "asyncio.Task[Any]":
+        cutting = {**JOB["cutting"], "speed": speed}  # type: ignore[dict-item]
+        return asyncio.create_task(
+            core.slice(CutRequest.model_validate({**JOB, "cutting": cutting}))
+        )
+
+    running = ask(1)
+    await first_runs.wait()
+    old = [ask(2), ask(2), ask(3)]
+    newest = [ask(4), ask(4)]
+    await asyncio.sleep(0)
+    for task in (running, *old):
+        task.cancel()
+    await asyncio.sleep(0)
+    again = ask(3)  # back to settings that were given up, but still wait for their turn
+    go_on.set()
+    assert [r.speed for r in await asyncio.gather(*newest, again)] == [4, 4, 3]
+    assert sorted(worked_out) == [1, 3, 4]
+    assert (await ask(1)).speed == 1  # was finished and kept
+    assert (await ask(2)).speed == 2
+    assert worked_out.count(1) == worked_out.count(2) == 1
+    assert not core._slicing
+
+
+async def test_a_cancelled_request_gives_its_calculation_up() -> None:
+    ended = asyncio.Event()
+
+    async def work() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.set()
+
+    async def receive() -> dict[str, str]:
+        return {"type": "http.disconnect"}
+
+    with pytest.raises(_Gone):
+        await _while_wanted(Request({"type": "http"}, receive), work())
+    await asyncio.wait_for(ended.wait(), 1)

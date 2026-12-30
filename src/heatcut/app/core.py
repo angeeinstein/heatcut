@@ -46,6 +46,13 @@ class MachineValueError(ValueError):
     """The values do not fit together. The message is written for the user."""
 
 
+class _Slicing:
+    """A calculation that has not ended yet."""
+
+    task: asyncio.Task[SliceResult]
+    waiting = 0  # requests that need its result
+
+
 class Core:
     def __init__(
         self,
@@ -67,6 +74,7 @@ class Core:
         self._files = data_folder / "step"
         self._slicer = SlicerService(self._files)
         self._results: OrderedDict[str, SliceResult] = OrderedDict()
+        self._slicing: dict[str, _Slicing] = {}
         self._inspected: OrderedDict[str, StepFile] = OrderedDict()
         self.started: tuple[CutRequest, SliceResult] | None = None
         """The cut that was started last."""
@@ -157,15 +165,35 @@ class Core:
         if key in self._results:
             self._results.move_to_end(key)
             return self._results[key]
-        if request.gcode is None:
-            result = await self._slicer.slice(request, self.config)
-        else:
-            sliced = await self.slice(request.model_copy(update={"gcode": None}))
-            result = await asyncio.to_thread(with_program, self.config, sliced, request.gcode)
-        self._results[key] = result
-        if len(self._results) > _KEPT_RESULTS:
-            self._results.popitem(last=False)
-        return result
+        # Equal requests share one calculation. It is skipped if all of them were given up
+        # before its turn, so that nobody waits for settings that were changed again.
+        work = self._slicing.get(key)
+        if work is None:
+            work = self._slicing[key] = _Slicing()
+            work.task = asyncio.create_task(self._work_out(key, request, work))
+            # Reads the error, so that asyncio does not complain if everyone has left.
+            work.task.add_done_callback(lambda task: task.cancelled() or task.exception())
+        work.waiting += 1
+        try:
+            return await asyncio.shield(work.task)
+        finally:
+            work.waiting -= 1
+
+    async def _work_out(self, key: str, request: CutRequest, work: _Slicing) -> SliceResult:
+        try:
+            if request.gcode is None:
+                result = await self._slicer.slice(
+                    request, self.config, needed=lambda: work.waiting > 0
+                )
+            else:
+                sliced = await self.slice(request.model_copy(update={"gcode": None}))
+                result = await asyncio.to_thread(with_program, self.config, sliced, request.gcode)
+            self._results[key] = result
+            if len(self._results) > _KEPT_RESULTS:
+                self._results.popitem(last=False)
+            return result
+        finally:
+            del self._slicing[key]
 
     async def arrange(self, asked: ArrangeRequest) -> SliceRequest:
         """New places for the parts of a block and a block that fits them."""

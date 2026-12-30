@@ -430,3 +430,14 @@ the INA228 current sensor, which uses grblHAL's I2C functions.
 - It is tested in grblHAL's own PC simulator, with a pretended cutter around it and HeatCut's real
   connection in front of it. That simulator loses interrupts which a real chip keeps, and is slow to read
   its serial port while nothing moves, so our build script repairs both in its copy.
+
+## 2026-12-30: Only the newest settings are worked out
+
+Owner's report: *Start cut* stayed grey after changing between careful, normal and fast.
+
+- The pop-up asked two questions at once, and each worked out the whole cut. Every further change
+  added two more, and the newest had to wait for all of them. Now equal questions share one
+  calculation, and one that nobody waits for any more is skipped before its turn.
+- A calculation that already runs is finished, not stopped: starting the slicer's process again
+  takes seconds, and its result is kept in case the user goes back to those settings.
+- The pop-up says why the button cannot be used yet.
