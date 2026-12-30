@@ -16,6 +16,7 @@ from heatcut.slicer.contours import RingPair
 from heatcut.slicer.ends import plan_ends
 from heatcut.slicer.foam_test import plan_foam_test
 from heatcut.slicer.models import (
+    MAX_PARTS,
     Arranged,
     ArrangeRequest,
     BlockPart,
@@ -56,34 +57,60 @@ def _solids(path: Path, changed: int) -> list[Solid]:
     return read_step(path)
 
 
-def _open(path: Path) -> list[Solid]:
+def _changed(path: Path) -> int:
     try:
-        return _solids(path, path.stat().st_mtime_ns)
+        return path.stat().st_mtime_ns
     except FileNotFoundError:
         raise JobError("The STEP file of this project is missing. Upload it again.") from None
 
 
-@lru_cache(maxsize=64)
-def _step_panels(path: Path, changed: int, part: StepPart) -> list[Panel]:
-    solids = _open(path)
-    if part.body >= len(solids):
+@lru_cache(maxsize=4 * MAX_PARTS)
+def _axes(path: Path, changed: int, body: int) -> list[Vector]:
+    solids = _solids(path, changed)
+    if body >= len(solids):
         raise JobError("This body is not in the STEP file.")
-    solid = solids[part.body]
-    axes = [part.wire_axis] if part.wire_axis else candidate_axes(solid)
+    return candidate_axes(solids[body])
+
+
+# Finding panels takes about a second. A file is looked at in all directions when it is opened, and
+# the best of them is needed again right after that.
+@lru_cache(maxsize=8 * MAX_PARTS)
+def _found(
+    path: Path,
+    changed: int,
+    body: int,
+    axis: Vector,
+    roll: float,
+    swap: bool,
+    most: int,
+    off: float,
+) -> list[Panel] | str:
+    """The panels, or why a straight wire cannot cut them."""
+    try:
+        return find_panels(_solids(path, changed)[body], axis, roll, swap, most, off)
+    except NotCuttable as error:
+        return str(error)
+
+
+# More than one block can hold, or the files of a full block are read again for every answer.
+@lru_cache(maxsize=4 * MAX_PARTS)
+def _step_panels(path: Path, changed: int, part: StepPart) -> list[Panel]:
+    usual = _axes(path, changed, part.body)
+    axes = [part.wire_axis] if part.wire_axis else usual
     if part.wire_axis and np.linalg.norm(part.wire_axis) < 1e-6:
         raise JobError("The wire needs a direction.")
     if part.silhouette:
+        solid = _solids(path, changed)[part.body]
         return [silhouette(solid, axes[0], part.roll, part.swap_ends)]
     best: list[Panel] = []
     best_rank = _WORST
     reason = ""
     for order, axis in enumerate(axes):
-        try:
-            panels = find_panels(
-                solid, axis, part.roll, part.swap_ends, part.panels, part.tolerance
-            )
-        except NotCuttable as error:
-            reason = reason or str(error)
+        panels = _found(
+            path, changed, part.body, axis, part.roll, part.swap_ends, part.panels, part.tolerance
+        )
+        if isinstance(panels, str):
+            reason = reason or panels
             continue
         rank = _rank(panels, order)
         if not best or rank < best_rank:
@@ -159,26 +186,30 @@ def _slant_too_long(panel: Panel) -> bool:
 
 def inspect_step(path: Path) -> StepFile:
     """Bodies of a file, and how each can be cut."""
-    solids = _open(path)
+    changed = _changed(path)
+    solids = _solids(path, changed)
     if len(solids) > MAX_BODIES:
         raise JobError(f"This file has {len(solids)} bodies. Up to {MAX_BODIES} are possible.")
-    return StepFile(bodies=tuple(_inspect(solid) for solid in solids))
+    bodies = (_inspect(path, changed, i, solid) for i, solid in enumerate(solids))
+    return StepFile(bodies=tuple(bodies))
 
 
-def _inspect(solid: Solid) -> Body:
+def _inspect(path: Path, changed: int, body: int, solid: Solid) -> Body:
+    usual = StepPart(file=path.name, body=body)
     found: list[tuple[Rank, Direction]] = []
-    for order, axis in enumerate(candidate_axes(solid)):
+    for order, axis in enumerate(_axes(path, changed, body)):
         points, _ = turned(solid, axis, 0, False)
         size: Vector = (
             float(np.ptp(points[:, 0])),
             float(np.ptp(points[:, 1])),
             float(np.ptp(points[:, 2])),
         )
-        try:
-            panels = find_panels(solid, axis)
-        except NotCuttable as error:
+        panels = _found(
+            path, changed, body, axis, usual.roll, usual.swap_ends, usual.panels, usual.tolerance
+        )
+        if isinstance(panels, str):
             direction = Direction(
-                wire_axis=axis, cuttable=False, panels=(), size=size, reason=str(error)
+                wire_axis=axis, cuttable=False, panels=(), size=size, reason=panels
             )
             found.append((_WORST, direction))
             continue
@@ -207,8 +238,7 @@ def _panels(shape: SliceShape, files: Path, width: float | None) -> list[Panel]:
         raise JobError("The test cut for a foam needs a block of its own.")
     if isinstance(shape, StepPart):
         path = files / shape.file
-        _open(path)
-        return _step_panels(path, path.stat().st_mtime_ns, shape)
+        return _step_panels(path, _changed(path), shape)
     if isinstance(shape, WingPanel):
         return [Panel(0, shape.span, parametric(shape), 0)]
     if width is None:

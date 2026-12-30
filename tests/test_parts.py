@@ -17,13 +17,14 @@ from heatcut.config import MachineConfig
 from heatcut.jobs import JobError, build_program
 from heatcut.simulator.cutting import FoamBlock, compare
 from heatcut.simulator.virtual_cut import cut_program
-from heatcut.slicer import SliceRequest, SliceResult, to_job
+from heatcut.slicer import SliceRequest, SliceResult, engine, to_job
 from heatcut.slicer import arrange as arranging
 from heatcut.slicer.contours import RingPair
 from heatcut.slicer.drawing import read_drawing
 from heatcut.slicer.engine import arrange_parts, slice_part
 from heatcut.slicer.models import ArrangeRequest, Placement
 from heatcut.slicer.outlines import filled
+from heatcut.slicer.step import Solid, read_step
 
 KERF = 0.8
 WING = {
@@ -179,6 +180,26 @@ def test_copies_can_be_added_until_the_table_is_full(
             result = slice_part(asked, machine, tmp_path)
             assert result.ok, (number, result.checks)
     assert asked.block and asked.block.height > block.height  # a second layer
+
+
+def test_files_of_a_full_block_are_read_only_once(
+    machine: MachineConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[Path] = []
+
+    def read(path: Path) -> list[Solid]:
+        reads.append(path)
+        return read_step(path)
+
+    monkeypatch.setattr(engine, "read_step", read)
+    name = next(iter(PARTS))
+    files = [f"{i}.step" for i in range(8)]
+    for file in files:
+        write(tmp_path / file, PARTS[name]())
+    asked = request(*({"kind": "step", "file": file} for file in files))
+    asked = arranged(asked, machine, tmp_path)
+    assert slice_part(asked, machine, tmp_path).ok
+    assert len(reads) == len(files)
 
 
 def test_block_fits_around_parts_as_they_lie(machine: MachineConfig, tmp_path: Path) -> None:
