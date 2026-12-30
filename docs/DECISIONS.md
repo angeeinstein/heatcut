@@ -296,7 +296,8 @@ narrower than the block come out longer and are trimmed by hand.
 
 `slicer/arrange.py` tests all positions of a part at once with a Fourier transform, on three
 sections along the wire, so tapered parts can lie nose to tail. It places parts one by one and
-tries other orders and block heights for 4 seconds. That is not always the best arrangement, but
+tries other orders and block heights for 1.5 seconds on coarse pictures, then places the four
+best arrangements again on fine ones (since 2026-12-30). That is not always the best arrangement, but
 close, and it works for every outline. Exact methods need a large library or much more time.
 
 ## 2026-12-29: Text and drawings are flat shapes
