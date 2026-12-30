@@ -56,7 +56,7 @@ def request(*shapes: dict[str, Any], **changes: Any) -> SliceRequest:
 
 
 def arranged(asked: SliceRequest, machine: MachineConfig, files: Path, **how: Any) -> SliceRequest:
-    return arrange_parts(ArrangeRequest(request=asked, **how), machine, files)
+    return arrange_parts(ArrangeRequest(request=asked, **how), machine, files).request
 
 
 def outlines(result: SliceResult, t: float) -> list[Polygon]:
@@ -200,6 +200,40 @@ def test_too_many_parts_for_the_table(machine: MachineConfig, tmp_path: Path) ->
     block = {"x": 200, "length": 950, "height": 220, "width": 500}
     with pytest.raises(JobError, match="no room"):
         arranged(request(long, long, long, block=block), machine, tmp_path, keep_height=True)
+
+
+def test_parts_without_room_are_left_out(machine: MachineConfig, tmp_path: Path) -> None:
+    long = {"kind": "rectangle", "length": 900, "height": 200}
+    endless = {"kind": "rectangle", "length": 4000, "height": 50}
+    block = {"x": 200, "length": 950, "height": 220, "width": 500}
+    asked = ArrangeRequest(
+        request=request(endless, long, long, long, BOX, block=block),
+        keep_height=True,
+        leave_out=True,
+    )
+    done = arrange_parts(asked, machine, tmp_path)
+    assert done.left_out == (0, 3)
+    assert [p.shape for p in done.request.parts] == [
+        asked.request.parts[i].shape for i in (1, 2, 4)
+    ]
+    assert slice_part(done.request, machine, tmp_path).ok
+
+
+def test_new_parts_do_not_push_out_old_ones(machine: MachineConfig, tmp_path: Path) -> None:
+    long = {"kind": "rectangle", "length": 900, "height": 200}
+    wide = {**WING, "span": 900}
+    endless = {**WING, "left_chord": 4000, "right_chord": 4000, "span": 1000}
+    block = {"x": 200, "length": 950, "height": 220, "width": 500}
+    asked = ArrangeRequest(
+        request=request(long, endless, wide, block=block), parts=(1, 2), leave_out=True
+    )
+    done = arrange_parts(asked, machine, tmp_path)
+    assert done.left_out == (1,)
+    assert done.request.block and done.request.block.width == 900  # not that of the endless one
+    assert slice_part(done.request, machine, tmp_path).ok
+
+    alone = asked.model_copy(update={"request": request(long, endless, block=block), "parts": (1,)})
+    assert arrange_parts(alone, machine, tmp_path).request == request(long, block=block)
 
 
 def test_narrow_part_keeps_its_own_ends(machine: MachineConfig, tmp_path: Path) -> None:

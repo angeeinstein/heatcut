@@ -441,3 +441,20 @@ Owner's report: *Start cut* stayed grey after changing between careful, normal a
 - A calculation that already runs is finished, not stopped: starting the slicer's process again
   takes seconds, and its result is kept in case the user goes back to those settings.
 - The pop-up says why the button cannot be used yet.
+
+## 2026-12-30: Several files opened together share one block
+
+Agreed with the owner, who had looked for this in *Open file* and found the small *Add* late.
+
+- *Open file*, *Add parts*, the USB stick and dropping files anywhere on the window all take several
+  files. In Prepare, *Open file* asks whether they join the block or become a new project; dropped files
+  join it. Parts that are already in the block stay where they are.
+- A file that cannot be cut does not stop the others. A dialog names it. If it is the only one, it is
+  still opened as a project, because the settings there may help.
+- Parts without room stay in the project's list (`Project.waiting`), marked "doesn't fit", and are not
+  cut. They are not in the request for the slicer, so nothing else has to know about them.
+  *Arrange to save foam* tries them again, and one button puts them into a new project. Spreading
+  parts over several blocks automatically may come later.
+- To find them, the parts are placed once in the highest possible block (`leave_out`), before the
+  search for a good arrangement. So a new part never pushes out an older one, unless more parts fit
+  that way.

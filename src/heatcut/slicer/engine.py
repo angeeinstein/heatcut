@@ -11,11 +11,12 @@ import numpy as np
 
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
-from heatcut.slicer.arrange import arrange
+from heatcut.slicer.arrange import NoRoom, arrange
 from heatcut.slicer.contours import RingPair
 from heatcut.slicer.ends import plan_ends
 from heatcut.slicer.foam_test import plan_foam_test
 from heatcut.slicer.models import (
+    Arranged,
     ArrangeRequest,
     BlockPart,
     Body,
@@ -261,11 +262,62 @@ def slice_part(request: SliceRequest, config: MachineConfig, files: Path) -> Sli
     return plan(request, parts[0].panels, config, put_together(parts, width, request.cutting.kerf))
 
 
-def arrange_parts(asked: ArrangeRequest, config: MachineConfig, files: Path) -> SliceRequest:
+def arrange_parts(asked: ArrangeRequest, config: MachineConfig, files: Path) -> Arranged:
     """The same request with new places for the parts and a block that fits.
 
     The block also gets as wide as its widest part.
     """
+    if not asked.leave_out:
+        return Arranged(request=_arrange(asked, config, files))
+    kept = list(range(len(asked.request.parts)))
+    movable = set(kept if asked.parts is None else asked.parts)
+    gone = {i for i in movable if not _fits_alone(asked.request, i, config, files)}
+    while True:
+        kept = [i for i in kept if i not in gone]
+        if not kept:
+            raise JobError("None of these parts fits on the table.")
+        if asked.parts and gone.issuperset(movable):
+            # Nothing new found room, so the block stays as it is.
+            return Arranged(request=_only(asked, kept).request, left_out=tuple(sorted(gone)))
+        try:
+            request = _arrange(_only(asked, kept), config, files)
+        except NoRoom as error:
+            if not error.left_out:
+                raise
+            # Again without them, because the block may now be narrower or lower.
+            gone |= {kept[i] for i in error.left_out}
+        else:
+            return Arranged(request=request, left_out=tuple(sorted(gone)))
+
+
+def _fits_alone(request: SliceRequest, index: int, config: MachineConfig, files: Path) -> bool:
+    """Whether the part can be split into pieces that the wire can cut."""
+    width = request.block.width if request.block else config.wire.cutting_length.value
+    try:
+        _placed(request.parts[index], request, config, files, width)
+    except JobError:
+        return False
+    return True
+
+
+def _only(asked: ArrangeRequest, kept: list[int]) -> ArrangeRequest:
+    """Without the other parts."""
+    first, *others = (asked.request.parts[i] for i in kept)
+    request = asked.request.model_copy(
+        update={
+            "shape": first.shape,
+            "panel": first.panel,
+            "placement": first.placement,
+            "others": tuple(others),
+        }
+    )
+    moving = None if asked.parts is None else {i for i, k in enumerate(kept) if k in asked.parts}
+    return asked.model_copy(
+        update={"request": request, "parts": None if moving is None else tuple(sorted(moving))}
+    )
+
+
+def _arrange(asked: ArrangeRequest, config: MachineConfig, files: Path) -> SliceRequest:
     parts, width = _all_parts(asked.request, config, files)
     widest = max(part.panel.width for part in parts)
     if asked.request.block and widest > width + 1e-6:

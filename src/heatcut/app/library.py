@@ -6,7 +6,7 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, Protocol, TypeVar
 
@@ -15,11 +15,13 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from heatcut.edited import CutRequest
 from heatcut.foam import Setting
 from heatcut.slicer import StepPart
+from heatcut.slicer.models import BlockPart
 
 log = logging.getLogger(__name__)
 
 HISTORY_LENGTH = 1000
 MAX_ACTION_LINES = 50
+MAX_WAITING = 200
 
 Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9-]{1,64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=80, pattern=r"\S")]
@@ -30,8 +32,8 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
-def step_files(spec: CutRequest) -> set[str]:
-    return {p.shape.file for p in spec.parts if isinstance(p.shape, StepPart)}
+def step_files(parts: Iterable[BlockPart]) -> set[str]:
+    return {p.shape.file for p in parts if isinstance(p.shape, StepPart)}
 
 
 def _upgrade(spec: Any) -> Any:
@@ -77,10 +79,16 @@ class Project(_Model):
     material: Id | None = None
     source: Annotated[str, Field(max_length=200)] = ""
     """Name of the file it was made from, as the user knows it."""
+    waiting: Annotated[tuple[BlockPart, ...], Field(max_length=MAX_WAITING)] = ()
+    """Parts that did not fit into the block. They are listed, but not cut."""
     sketch: Annotated[tuple[tuple[float, float], ...], Field(max_length=600)] = ()
     """Outline of the left end, for the small picture in lists."""
     changed: float = 0
     """Seconds since the epoch, set when it is saved."""
+
+    @property
+    def files(self) -> set[str]:
+        return step_files((*self.spec.parts, *self.waiting))
 
 
 class QuickAction(_Model):
@@ -200,8 +208,9 @@ class LibraryStore:
         return self._history.current
 
     def uses_file(self, file: str) -> bool:
-        specs = [p.spec for p in self.library.projects] + [c.spec for c in self.history.cuts]
-        return any(file in step_files(spec) for spec in specs)
+        return any(file in project.files for project in self.library.projects) or any(
+            file in step_files(cut.spec.parts) for cut in self.history.cuts
+        )
 
     def _save(self, **changes: object) -> None:
         self._library.save(self.library.model_copy(update=changes))

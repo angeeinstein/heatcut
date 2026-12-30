@@ -19,6 +19,7 @@ from typing import TypeVar
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
 from heatcut.slicer.models import (
+    Arranged,
     ArrangeRequest,
     Drawing,
     SliceRequest,
@@ -60,7 +61,7 @@ def _slice(request: SliceRequest, config: MachineConfig, files: Path) -> SliceRe
     return slice_part(request, config, files)
 
 
-def _arrange(asked: ArrangeRequest, config: MachineConfig, files: Path) -> SliceRequest:
+def _arrange(asked: ArrangeRequest, config: MachineConfig, files: Path) -> Arranged:
     from heatcut.slicer.engine import arrange_parts
 
     return arrange_parts(asked, config, files)
@@ -130,7 +131,7 @@ class SlicerService:
         """
         return await self._run(_slice, request, config, self._files, needed=needed)
 
-    async def arrange(self, asked: ArrangeRequest, config: MachineConfig) -> SliceRequest:
+    async def arrange(self, asked: ArrangeRequest, config: MachineConfig) -> Arranged:
         """Find places for the parts that need little foam."""
         return await self._run(_arrange, asked, config, self._files)
 

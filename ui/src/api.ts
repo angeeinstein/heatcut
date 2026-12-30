@@ -160,6 +160,9 @@ export interface JobSpec {
 export const partsOf = (spec: JobSpec, source = ''): BlockPart[] =>
   [{ name: source, shape: spec.shape, panel: spec.panel, placement: spec.placement }, ...(spec.others ?? [])];
 
+/** As many as the slicer takes. */
+export const MAX_PARTS = 40;
+
 /** Bow at sharp corners for new projects, in mm. Old ones stay as they are. */
 export const CORNER_BOW = 5;
 /** Share of the power left out in thin places for new projects. Reasoned, not tested on a machine. */
@@ -245,7 +248,15 @@ export interface Material extends Setting {
 }
 /** What a test cut says about a foam. */
 export interface FoamResult { careful: Setting; normal: Setting; fast: Setting; lag_known: boolean; warning: string }
-export interface Project { id: string; spec: JobSpec; material: string | null; source: string; sketch: Point[]; changed: number }
+export interface Project {
+  id: string;
+  spec: JobSpec;
+  material: string | null;
+  source: string; // file name of the first part
+  waiting: BlockPart[]; // found no room in the block, so they are listed but not cut
+  sketch: Point[];
+  changed: number;
+}
 export interface QuickAction { id: string; name: string; lines: string[] }
 export interface CutRecord {
   id: string;

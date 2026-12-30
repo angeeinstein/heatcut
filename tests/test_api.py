@@ -395,13 +395,16 @@ def test_parts_are_arranged_and_their_files_kept(
     file = client.post("/api/files", content=content).json()["file"]
     part = {"shape": {"kind": "step", "file": file}}
     asked = {**JOB, "others": [part]}
-    placed = client.post("/api/job/arrange", json={"request": asked}).json()
+    placed = client.post("/api/job/arrange", json={"request": asked}).json()["request"]
     result = client.post("/api/job/preview", json=placed).json()
     assert not [c for c in result["checks"] if c["level"] == "error"]
     assert len(result["parts"]) == 2
 
     path = next(tmp_path.rglob(file))
     client.put("/api/projects", json={"id": "p", "spec": placed})
+    assert path.exists()
+    waiting = [{"name": "part.step", **part}]
+    client.put("/api/projects", json={"id": "p", "spec": JOB, "waiting": waiting})
     assert path.exists()
     client.put("/api/projects", json={"id": "p", "spec": JOB})  # the part was removed
     assert not path.exists()

@@ -14,7 +14,11 @@ interface Store {
   info: MachineInfo | null;
   library: Library | null;
   job: Job | null; // the last started cut
-  opening: boolean; // a STEP file is being read
+  opening: string; // what is happening to the files that were opened last, empty when they are done
+  adding: { locked: boolean; add: (files: File[]) => void } | null; // the project that is open in Prepare
+  asking: File[] | null; // the user has to say where these shall go
+  problems: { name: string; text: string }[]; // files that could not be used, or not all of them
+  waited: number; // counts work that ended after its project was left, and changed it
   foam: Foam | null; // on the simulated table, while it is watched
   next: { project: string; panel: number; cut: 'shape' | 'ends' } | null; // what Prepare shall show when it opens the project
   finished: boolean; // a cut has ended and its result was not dismissed yet
@@ -40,7 +44,11 @@ export const useStore = create<Store>(() => ({
   info: null,
   library: null,
   job: null,
-  opening: false,
+  opening: '',
+  adding: null,
+  asking: null,
+  problems: [],
+  waited: 0,
   foam: null,
   next: null,
   finished: false,

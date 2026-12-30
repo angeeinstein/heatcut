@@ -15,7 +15,7 @@ import { Keyboard } from './Keyboard';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
 import { Settings } from './Settings';
-import { OpenButton, openFile } from './step';
+import { DropZone, FileDialogs, OpenButton } from './step';
 import { go, run, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
 
@@ -37,14 +37,7 @@ export function App() {
   const power = live?.machine?.heater.commanded_power ?? 0;
 
   return (
-    <div
-      className="hc" data-state={live?.machine?.state} onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        const file = e.dataTransfer.files[0];
-        if (file) void openFile(file);
-      }}
-    >
+    <div className="hc" data-state={live?.machine?.state}>
       <header className="top">
         <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
           <path d="M4 3v20M22 3v20" stroke="currentColor" strokeWidth="3.4" />
@@ -74,6 +67,8 @@ export function App() {
       </main>
       <PinRequest />
       <FilePicker />
+      <FileDialogs />
+      <DropZone />
       {TOUCHSCREEN && <Keyboard />}
       {toast && (
         <div className="toast" role="alert" key={toast.id}>

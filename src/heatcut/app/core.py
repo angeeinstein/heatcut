@@ -14,7 +14,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from heatcut.app.controller import ActiveJob, MachineController, Result
-from heatcut.app.library import CutRecord, LibraryStore, Material, Project, new_id, step_files
+from heatcut.app.library import CutRecord, LibraryStore, Material, Project, new_id
 from heatcut.app.settings import Connection, SettingsStore
 from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Installed, PowerAction, Updater
@@ -26,8 +26,8 @@ from heatcut.config import MachineConfig, iter_params, with_values
 from heatcut.edited import CutRequest, edited_job, with_program
 from heatcut.foam import Setting, lag_from_drag, model_of, neighbours
 from heatcut.jobs import Job, JobError, max_wire_power
-from heatcut.slicer import FoamTest, SliceRequest, SliceResult, SlicerService, StepFile, to_job
-from heatcut.slicer.models import ArrangeRequest, Drawing
+from heatcut.slicer import FoamTest, SliceResult, SlicerService, StepFile, to_job
+from heatcut.slicer.models import Arranged, ArrangeRequest, Drawing
 
 log = logging.getLogger(__name__)
 
@@ -195,7 +195,7 @@ class Core:
         finally:
             del self._slicing[key]
 
-    async def arrange(self, asked: ArrangeRequest) -> SliceRequest:
+    async def arrange(self, asked: ArrangeRequest) -> Arranged:
         """New places for the parts of a block and a block that fits them."""
         return await self._slicer.arrange(asked, self.config)
 
@@ -275,7 +275,7 @@ class Core:
 
     def _forget_files(self, project: Project | None) -> None:
         """Delete STEP files this project had, unless it, another one or a past cut needs them."""
-        for file in step_files(project.spec) if project else ():
+        for file in project.files if project else ():
             if not self.library.uses_file(file):
                 with contextlib.suppress(OSError):
                     (self._files / file).unlink()
