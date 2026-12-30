@@ -1,10 +1,11 @@
 // Opening STEP files and drawings.
-import { mdiFileUploadOutline } from '@mdi/js';
-import type { Block, FoamSize, Job, JobSpec, Shape, StepFile, StepShape } from './api';
+import { useEffect, useState } from 'react';
+import { mdiFileUploadOutline, mdiPlus } from '@mdi/js';
+import type { Block, BlockPart, FoamSize, Job, JobSpec, StepFile, StepShape } from './api';
 import { CORNER_BOW, LESS_IF_THIN, newId, post, put } from './api';
-import { pickFile } from './files';
-import { Icon, sketch } from './parts';
-import { readDrawing } from './BlockParts';
+import { pickFiles } from './files';
+import { Dialog, Icon, sketch } from './parts';
+import { arrange, readDrawing } from './BlockParts';
 import { cuttingOf } from './paces';
 import { go, showError, useStore } from './store';
 
@@ -22,55 +23,227 @@ export const roomy = (smallest: Block, x: number, foam?: FoamSize | null): Block
 export const FLAT_ROOM: Block = { x: 300, length: 1500, height: 400, width: 100 };
 
 /** Uploads a STEP file and chooses the first body that can be cut. */
-export async function uploadStep(file: File): Promise<{ shape: StepShape; size: [number, number, number] }> {
+async function uploadStep(file: File): Promise<{ shape: StepShape; size: [number, number, number]; problem: string; pieces: number }> {
   const content = await post<StepFile>('/files', file);
   const body = Math.max(0, content.bodies.findIndex((b) => b.directions.some((d) => d.cuttable)));
+  const [best] = content.bodies[body]!.directions;
   return {
     shape: { kind: 'step', file: content.file, body, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
-    size: content.bodies[body]!.directions[0]?.size ?? content.bodies[body]!.size,
+    size: best?.size ?? content.bodies[body]!.size,
+    pieces: best?.panels.length ?? 1,
+    problem: best?.cuttable ? '' : `A straight wire cannot cut this part. ${best?.reason ?? ''}`.trim(),
   };
 }
 
-/** Reads a STEP file or a drawing, makes a project of it and opens it. */
-export async function openFile(file: File): Promise<void> {
-  if (useStore.getState().opening) return;
-  const flat = /\.(dxf|svg)$/i.test(file.name);
-  if (!flat && !/\.(step|stp)$/i.test(file.name)) {
-    showError('Only STEP files (.step or .stp) and drawings (.dxf or .svg) can be opened.');
+export const ENDINGS = '.step,.stp,.dxf,.svg';
+const AT_CENTRE = { x: 0, z: 0 };
+
+interface Read {
+  part: BlockPart;
+  size: [number, number, number];
+  problem: string; // why it cannot be cut like this
+  pieces: number; // it has to be cut in this many
+  ignored: string; // what was left out of a drawing
+}
+
+async function readFile(file: File): Promise<Read> {
+  const part = { name: file.name.slice(0, 200), panel: 0, placement: AT_CENTRE };
+  if (/\.(dxf|svg)$/i.test(file.name)) {
+    const { shape, size, ignored } = await readDrawing(file);
+    return { part: { ...part, shape }, size: [size[0], FLAT_ROOM.width, size[1]], problem: '', pieces: 1, ignored };
+  }
+  if (!/\.(step|stp)$/i.test(file.name)) throw new Error('Only STEP files (.step or .stp) and drawings (.dxf or .svg) can be opened.');
+  return { ...await uploadStep(file).then(({ shape, ...rest }) => ({ part: { ...part, shape }, ...rest })), ignored: '' };
+}
+
+/** Reads files one after the other. What cannot be used is shown to the user, and the others go on.
+ *
+ * With `alone`, Prepare tells what the part needs, and lists its pieces.
+ */
+async function readFiles(files: File[], alone = false): Promise<Read[]> {
+  const read: Read[] = [];
+  const problems: { name: string; text: string }[] = [];
+  for (const [i, file] of files.entries()) {
+    useStore.setState({ opening: files.length > 1 ? `Reading ${i + 1} of ${files.length}…` : 'Reading the file…' });
+    const tell = (text: string) => problems.push({ name: file.name, text });
+    try {
+      const found = await readFile(file);
+      if (found.ignored) tell(`Left out of the drawing: ${found.ignored}.`);
+      if (found.problem && !alone) tell(found.problem);
+      else read.push(found);
+      if (found.pieces > 1 && !alone) {
+        tell(`This part has to be cut in ${found.pieces} pieces, and only the first is in the block. For the others, copy the part and choose another piece for the copy.`);
+      }
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (files.length > 1) useStore.setState({ problems });
+  else if (problems.length) showError(problems.at(-1)!.text);
+  return read;
+}
+
+/** Runs one job with files at a time, and shows its error, if any. */
+async function whileOpening(work: () => Promise<void>): Promise<void> {
+  if (useStore.getState().opening) {
+    showError('Other files are still being opened. Try again when they are done.');
     return;
   }
-  useStore.setState({ opening: true });
+  useStore.setState({ opening: 'Reading…' });
   try {
-    const { shape, size: [length, width, height] }: { shape: Shape; size: [number, number, number] } = flat
-      ? await readDrawing(file).then((d) => ({ shape: d.shape, size: [d.size[0], FLAT_ROOM.width, d.size[1]] }))
-      : await uploadStep(file);
-    const material = useStore.getState().library?.materials[0];
-    const base = {
-      name: file.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Part',
-      shape,
-      panel: 0, placement: { x: 0, z: 0 },
-      cutting: { ...cuttingOf(material), less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
-    } satisfies Omit<JobSpec, 'block'>;
-    // Without an answer the part cannot be cut like this. Prepare then shows why and what can be changed.
-    const job = await post<Job>('/job/preview', { ...base, block: flat ? FLAT_ROOM : null }).catch(() => null);
-    const block = roomy(job?.smallest_block ?? { x: 0, length: length + 16, width, height: height + 16 }, 300);
-    const id = newId();
-    await put('/projects', {
-      id, spec: { ...base, block }, material: material?.id ?? null, source: file.name.slice(0, 200), sketch: job ? sketch(job) : [],
-    });
-    go(`prepare/${id}`);
+    await work();
   } catch (error) {
     showError(error);
   } finally {
-    useStore.setState({ opening: false });
+    useStore.setState({ opening: '' });
   }
+}
+
+/** Reads files for the block of the project that is open. `use` gets the parts, unless there are none. */
+export const readParts = (files: File[], use: (parts: BlockPart[]) => Promise<void>) => whileOpening(async () => {
+  const parts = (await readFiles(files)).map((read) => read.part);
+  if (!parts.length) return;
+  useStore.setState({ opening: 'Arranging…' });
+  await use(parts);
+});
+
+/** Makes a project with these parts in one block, and opens it. */
+async function createWith(parts: BlockPart[], room: (base: Omit<JobSpec, 'block'>) => Promise<{ block: Block; job: Job | null }>): Promise<void> {
+  const material = useStore.getState().library?.materials[0];
+  const { name, ...first } = parts[0]!;
+  const base = {
+    name: name.replace(/\.[^.]*$/, '').slice(0, 80) || 'Part',
+    ...first,
+    cutting: { ...cuttingOf(material), less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
+  } satisfies Omit<JobSpec, 'block'>;
+  const project = { id: newId(), material: material?.id ?? null };
+  if (parts.length === 1) {
+    const { block, job } = await room(base);
+    await put('/projects', { ...project, spec: { ...base, block }, source: name, sketch: job ? sketch(job) : [] });
+  } else {
+    useStore.setState({ opening: 'Arranging…' });
+    // Flat shapes have no width of their own, so the block needs one if there is nothing else.
+    const flat = parts.every((part) => part.shape.kind !== 'step' && part.shape.kind !== 'wing_panel');
+    const { spec, source, waiting } = await arrange({ ...base, block: flat ? FLAT_ROOM : null }, parts, { leave_out: true });
+    const job = await post<Job>('/job/preview', spec).catch(() => null);
+    await put('/projects', { ...project, spec, source, waiting, sketch: job ? sketch(job) : [] });
+  }
+  go(`prepare/${project.id}`);
+}
+
+/** The block for a single part. Without `size` the shape must have a width of its own. */
+const roomFor = (size?: Read['size']) => async (base: Omit<JobSpec, 'block'>) => {
+  const flat = base.shape.kind !== 'step' && base.shape.kind !== 'wing_panel';
+  // Without an answer the part cannot be cut like this. Prepare then shows why and what can be changed.
+  const job = await post<Job>('/job/preview', { ...base, block: flat ? FLAT_ROOM : null }).catch(() => null);
+  const [length, width, height] = size ?? [FLAT_ROOM.length, FLAT_ROOM.width, FLAT_ROOM.height];
+  return { job, block: roomy(job?.smallest_block ?? { x: 0, length: length + 16, width, height: height + 16 }, 300) };
+};
+
+/** Makes a project of STEP files and drawings and opens it. Several files share one block. */
+const openAsProject = (files: File[]) => whileOpening(async () => {
+  // A single part that cannot be cut is opened too, because Prepare has settings that may help.
+  const read = await readFiles(files, files.length === 1);
+  if (read.length) await createWith(read.map((r) => r.part), roomFor(read[0]!.size));
+});
+
+/** For parts that are already in another project. */
+export const moveToNewProject = (parts: BlockPart[], done: () => Promise<void>) => whileOpening(async () => {
+  await createWith(parts.map((part) => ({ ...part, placement: AT_CENTRE })), roomFor());
+  await done();
+});
+
+/** From the button at the top, which does not say where the files go. */
+function openFiles(files: File[]): void {
+  const { adding } = useStore.getState();
+  if (adding && !adding.locked) useStore.setState({ asking: files });
+  else void openAsProject(files);
+}
+
+function dropFiles(files: File[]): void {
+  const { adding } = useStore.getState();
+  if (!adding) void openAsProject(files);
+  else if (adding.locked) showError('This project has edited G-code, so parts cannot be added. Discard the edits first, or use “Open file”.');
+  else adding.add(files);
 }
 
 export function OpenButton({ className = 'btn pri' }: { className?: string }) {
   const opening = useStore((s) => s.opening);
   return (
-    <button className={className} disabled={opening} onClick={() => pickFile('.step,.stp,.dxf,.svg', openFile)}>
-      <Icon path={mdiFileUploadOutline} />{opening ? 'Reading the file…' : 'Open file'}
+    <button className={className} disabled={!!opening} title="Open one or more STEP files or drawings" onClick={() => pickFiles(ENDINGS, openFiles)}>
+      <Icon path={mdiFileUploadOutline} />{opening || 'Open file'}
     </button>
+  );
+}
+
+/** Questions and problems about files. Belongs once on the page. */
+export function FileDialogs() {
+  const { asking, problems } = useStore();
+  if (asking) {
+    const close = () => useStore.setState({ asking: null });
+    const several = asking.length > 1;
+    return (
+      <Dialog title={several ? `Open ${asking.length} files` : 'Open file'} onClose={close}>
+        <p style={{ overflowWrap: 'anywhere' }}>
+          {asking.slice(0, 5).map((file) => file.name).join(', ')}{asking.length > 5 && ` and ${asking.length - 5} more`}
+        </p>
+        <button className="btn pri" onClick={() => { close(); useStore.getState().adding?.add(asking); }}><Icon path={mdiPlus} />Add to this block</button>
+        <button className="btn" onClick={() => { close(); void openAsProject(asking); }}><Icon path={mdiFileUploadOutline} />New project</button>
+      </Dialog>
+    );
+  }
+  if (problems.length) {
+    const close = () => useStore.setState({ problems: [] });
+    return (
+      <Dialog title="Not everything could be opened" onClose={close}>
+        <div className="files">
+          {problems.map(({ name, text }, i) => (
+            <div className="li" key={i}><span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><b>{name}</b><br /><span className="mut">{text}</span></span></div>
+          ))}
+        </div>
+        <div className="row"><span className="sp" /><button className="btn pri" onClick={close}>OK</button></div>
+      </Dialog>
+    );
+  }
+  return null;
+}
+
+/** Takes files that are dropped anywhere on the window. */
+export function DropZone() {
+  const [over, setOver] = useState(false);
+  const adding = useStore((s) => s.adding);
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    // An open dialog waits for something else.
+    const free = () => !document.querySelector('dialog[open]');
+    const move = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault(); // otherwise the browser would open the file instead of HeatCut
+      if (!free()) e.dataTransfer!.dropEffect = 'none';
+      setOver(free());
+    };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
+    const drop = (e: DragEvent) => {
+      setOver(false);
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      const files = [...e.dataTransfer!.files];
+      if (files.length && free()) dropFiles(files);
+    };
+    window.addEventListener('dragover', move);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', move);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
+  if (!over) return null;
+  return (
+    <div className="drop"><span>
+      <Icon path={mdiFileUploadOutline} />
+      {!adding ? 'Drop files to open them as a new project' : adding.locked ? 'Parts cannot be added to edited G-code' : 'Drop files to add them to this block'}
+    </span></div>
   );
 }

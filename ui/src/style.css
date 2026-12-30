@@ -256,3 +256,6 @@ fieldset:disabled{opacity:.55}
 .touch .pin .keys .btn{height:52px}
 .touch .toast .ib{width:32px;height:32px}
 .touch:not(.mouse) *{cursor:none!important}
+.add{background:var(--acs);color:var(--act)!important}
+.drop{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:rgba(0,0,0,.55);pointer-events:none;border:3px dashed var(--ac)}
+.drop span{display:flex;align-items:center;gap:10px;padding:14px 20px;border-radius:4px;background:var(--p);font-size:16px}

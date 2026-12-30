@@ -42,6 +42,13 @@ _SECTIONS = (0.0, 0.5, 1.0)
 Spectrum = npt.NDArray[np.complex128]
 
 
+class NoRoom(JobError):
+    def __init__(self, message: str, left_out: Sequence[int] = ()) -> None:
+        """`left_out` are parts without which the others fit. Empty if that was not asked."""
+        super().__init__(message)
+        self.left_out = tuple(left_out)
+
+
 @dataclass(slots=True)
 class _Way:
     """A part in one position it can have on the table."""
@@ -190,9 +197,17 @@ class _Search:
         self.fixed = fixed
 
     def run(
-        self, order: Sequence[int], ways: dict[int, list[_Way]], height: float, longest: float
+        self,
+        order: Sequence[int],
+        ways: dict[int, list[_Way]],
+        height: float,
+        longest: float,
+        left_out: list[int] | None = None,
     ) -> _Found | None:
-        """Place the parts in this order, each where the block stays shortest."""
+        """Place the parts in this order, each where the block stays shortest.
+
+        Parts without room are added to `left_out`. Without such a list, nothing is found then.
+        """
         table, cell = self._table, self._table.cell
         half = (table.shape[0], table.shape[1] // 2 + 1)
         placed = [(np.zeros(half, complex), np.zeros(half, complex)) for _ in _SECTIONS]
@@ -248,7 +263,10 @@ class _Search:
                 if best is None or score < best[0]:
                     best = score, way, cx + x0, cz + z0, exact
             if best is None:
-                return None
+                if left_out is None:
+                    return None
+                left_out.append(i)
+                continue
             put(i, *best[1:4])
             way, x, z = places[i]
             places[i] = way, x, z + best[4]
@@ -308,6 +326,20 @@ def arrange(
             if not any(_same(way, other) for other in options):
                 options.append(way)
         ways[i] = options
+    # Before anything is drawn, because pictures of huge parts take up too much memory.
+    huge = [
+        i
+        for i in moving
+        if all(
+            w.high[0] - w.low[0] > longest or w.lowest + w.high[1] > highest + 1e-6 for w in ways[i]
+        )
+    ]
+    if huge and len(given) > 1:
+        numbers = ", ".join(str(i + 1) for i in huge)
+        raise NoRoom(
+            f"Too large for {'this block' if asked.keep_height else 'the table'}: part {numbers}.",
+            huge if asked.leave_out else (),
+        )
     if not moving and block:
         return _placed(request, _around(ways, given, block), width, config, fixed=False)
     span = np.max([w.high - w.low for o in ways.values() for w in o], axis=0)
@@ -337,21 +369,31 @@ def arrange(
         return float((way.high - way.low)[by]) if by < 2 else way.solid[0].area
 
     orders = [sorted(moving, key=lambda i: -size(i, by)) for by in (2, 0, 1)]
-    best = _best(search, free, heights, orders, float(room[0]))
-    if best is None and fixed and not asked.keep_height:
-        # The block must get higher, for a high part or because the table is full.
-        assert block
+    higher_ones: list[float] = []
+    if block and fixed and not asked.keep_height:
         alone = _heights(free, highest)[-1]
         above = min(highest, _up(block.height + float(span[1])))
-        heights = sorted({h for h in (alone, above) if h > block.height})
-        best = _best(search, free, heights, orders, float(room[0])) if heights else None
+        higher_ones = sorted({h for h in (alone, above) if h > block.height})
+    if asked.leave_out:
+        # In the highest block, and before the search, which takes long if there is no room.
+        most = (heights + higher_ones)[-1]
+        # In the order of the list first, so that new parts do not push out older ones.
+        left = _left_out(search, free, most, [moving, *orders], float(room[0]))
+        if left:
+            raise NoRoom("The parts do not fit on the table together.", left)
+    best = _best(search, free, heights, orders, float(room[0]))
+    if best is None and higher_ones:
+        # The block must get higher, for a high part or because the table is full.
+        heights = higher_ones
+        best = _best(search, free, heights, orders, float(room[0]))
     if best is None:
-        raise JobError(
+        raise NoRoom(
             "There is no room for all parts in a block of this height. "
             "Allow another height, or make a second project for some of them."
             if asked.keep_height
             else "The parts do not fit on the table together. "
-            "Make a second project for some of them."
+            "Make a second project for some of them.",
+            moving[-1:] if asked.leave_out else (),
         )
     return _placed(request, best, width, config, fixed=bool(fixed))
 
@@ -369,6 +411,25 @@ def _around(ways: dict[int, list[_Way]], given: Sequence[BlockPart], block: Bloc
         _up(max(pz + float(way.high[1]) for way, _, pz in places.values())),
         places,
     )
+
+
+def _left_out(
+    search: _Search,
+    ways: dict[int, list[_Way]],
+    height: float,
+    orders: Sequence[Sequence[int]],
+    longest: float,
+) -> list[int]:
+    """The fewest parts that find no room in a block of this height."""
+    fewest = list(ways)
+    for order in orders:
+        left: list[int] = []
+        search.run(order, ways, height, longest, left)
+        if len(left) < len(fewest):
+            fewest = left
+        if not fewest:
+            break
+    return fewest
 
 
 def _best(

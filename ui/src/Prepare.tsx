@@ -1,22 +1,22 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mdiAlertOutline, mdiAirplane, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
   mdiShieldCheckOutline, mdiVectorPolyline,
 } from '@mdi/js';
-import type { BlockPart, FoamTest, Job, JobSpec, Placement, Position, Project, Shape } from './api';
-import { AXES, partsOf, post, put } from './api';
+import type { BlockPart, FoamTest, Job, JobSpec, Library, Placement, Position, Project, Shape } from './api';
+import { AXES, get, partsOf, post, put } from './api';
 import { CutDialog, reasonNotReady } from './CutDialog';
 import { FoamTestEditor } from './FoamTest';
 import { LayoutView } from './Layout';
 import { MachineView } from './MachineView';
 import { Confirm, Fold, Icon, NumberField, Seg, clock, duration, sketch } from './parts';
-import { PartsPanel, PlacementFields, arrange, lies } from './BlockParts';
+import { PartsPanel, PlacementFields, arrange, lies, type Contents } from './BlockParts';
 import { DEFAULT_SHAPES, type SimpleKind, NewButtons } from './Projects';
 import { PaceChoice, Photo, cuttingOf, paceOf } from './paces';
 import { BlocksPanel, FoamFields, type CutKind, stepsOf } from './Blocks';
 import { ShapeFields, StepFields } from './ShapeFields';
-import { OpenButton, roomy } from './step';
-import { run, useStore } from './store';
+import { OpenButton, moveToNewProject, readParts, roomy } from './step';
+import { run, showError, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
 import { EntryPanel, EntryView, type EntryProps, type Way } from './WireEntry';
 
@@ -30,16 +30,17 @@ const LAST = 'heatcut.project';
 
 export function Prepare({ id }: { id: string }) {
   const projects = useStore((s) => s.library?.projects);
+  const waited = useStore((s) => s.waited);
   const wanted = id || localStorage.getItem(LAST);
   const project = projects?.find((p) => p.id === wanted);
   useEffect(() => { if (project) localStorage.setItem(LAST, project.id); }, [project]);
   if (!projects) return null;
   if (project?.spec.shape.kind === 'foam_test') return <FoamTestEditor key={project.id} project={project} test={project.spec.shape} />;
-  if (project) return <Editor key={project.id} project={project} />;
+  if (project) return <Editor key={`${project.id} ${waited}`} project={project} />;
   return (
     <section className="panel" aria-label="Prepare">
       <header className="ph"><Icon path={mdiVectorPolyline} /><h2>Prepare</h2><span className="sp" /><NewButtons /><span style={{ marginRight: 4 }}><OpenButton /></span></header>
-      <p className="pad mut">Open a project, a STEP file or a drawing, or start with a wing, a text or a simple shape.</p>
+      <p className="pad mut">Open a project, or one or more STEP files and drawings{TOUCHSCREEN ? '' : ', which you can also drop here'}. Several files are put into one block. Or start with a wing, a text or a simple shape.</p>
     </section>
   );
 }
@@ -50,6 +51,7 @@ function Editor({ project }: { project: Project }) {
   const [spec, setSpec] = useState(project.spec);
   const [materialId, setMaterialId] = useState(project.material);
   const [source, setSource] = useState(project.source); // file name of the first part
+  const [waiting, setWaiting] = useState(project.waiting); // parts without room in the block
   const [active, setActive] = useState(0); // the part whose shape is shown
   const [working, setWorking] = useState(false); // parts are being arranged
   const [job, setJob] = useState<Job | null>(null); // the last one that could be sliced
@@ -73,8 +75,8 @@ function Editor({ project }: { project: Project }) {
         setJob(preview);
         setChecked(spec);
         setError(null);
-        if (spec !== project.spec || materialId !== project.material || !project.sketch.length) {
-          await run(() => put('/projects', { id: project.id, spec, material: materialId, source, sketch: sketch(preview) }));
+        if (spec !== project.spec || materialId !== project.material || waiting !== project.waiting || !project.sketch.length) {
+          await run(() => put('/projects', { id: project.id, spec, material: materialId, source, waiting, sketch: sketch(preview) }));
         }
       } catch (reason) {
         if (current) setError(reason instanceof Error ? reason.message : String(reason));
@@ -86,7 +88,7 @@ function Editor({ project }: { project: Project }) {
     };
     // `project` changes after every save. What is on the screen counts, so do not start again then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec, materialId, revision]);
+  }, [spec, materialId, waiting, revision]);
 
   const change = (changes: Partial<JobSpec>) => setSpec((s) => ({ ...s, ...changes }));
   const parts = partsOf(spec, source);
@@ -107,15 +109,55 @@ function Editor({ project }: { project: Project }) {
     change({ ...first, others: parts.filter((_, i) => i !== index).slice(1), entry: null, hole_entries: [] });
     setActive(Math.max(0, active > index || active === parts.length - 1 ? active - 1 : active));
   };
-  const work = async (job: () => Promise<JobSpec>, next?: number) => {
+  const latest = useRef({ spec, source, waiting, materialId });
+  latest.current = { spec, source, waiting, materialId };
+  const shown = useRef(true);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
+  const work = async (job: () => Promise<Contents>, next?: number) => {
     setWorking(true);
     await run(async () => {
-      setSpec(await job());
-      if (next !== undefined) setActive(next);
+      const done = await job();
+      const { cut, shape, panel, placement, others, block, entry, hole_entries } = done.spec;
+      // Speed, name and so on may have been changed in the meantime.
+      const all = { ...latest.current.spec, cut, shape, panel, placement, others, block, entry, hole_entries };
+      if (!shown.current) {
+        // Another page was opened in the meantime. The work is kept all the same.
+        await put('/projects', { id: project.id, spec: all, material: latest.current.materialId, source: done.source, waiting: done.waiting, sketch: [] });
+        const library = await get<Library>('/library');
+        useStore.setState((s) => ({ library, waited: s.waited + 1 }));
+        return;
+      }
+      setSpec(all);
+      setSource(done.source);
+      setWaiting(done.waiting);
+      setActive((a) => Math.min(next ?? a, others?.length ?? 0));
       if (parts.length > 1 || next !== undefined) setView((v) => (v === 'shape' || v === 'layout' ? v : 'layout'));
     });
     setWorking(false);
   };
+  /** What is already in the block stays where it is. */
+  const addFiles = (files: File[]) => {
+    if (working) {
+      showError('The parts are still being arranged. Try again when that is done.');
+      return;
+    }
+    setWorking(true);
+    void readParts(files, (found) => work(() => {
+      const now = latest.current;
+      const old = partsOf(now.spec, now.source);
+      return arrange({ ...now.spec, cut: 'shape' }, [...old, ...found], { parts: found.map((_, i) => old.length + i), leave_out: true })
+        .then((done) => ({ ...done, waiting: [...now.waiting, ...done.waiting] }));
+    }, parts.length)).finally(() => setWorking(false));
+  };
+  const add = useRef(addFiles);
+  add.current = addFiles;
+  const locked = !!spec.gcode;
+  useEffect(() => {
+    useStore.setState({ adding: { locked, add: (files) => add.current(files) } });
+    return () => useStore.setState({ adding: null });
+  }, [locked]);
+  const moveWaiting = () => moveToNewProject(waiting, () =>
+    put('/projects', { id: project.id, spec, material: materialId, source, waiting: [], sketch: job ? sketch(job) : [] }));
   const [picked, setPicked] = useState<Way | null>(null); // the way of the wire that a click changes
   const changeBlock = (changes: Partial<JobSpec['block']>) => setSpec((s) => ({ ...s, block: { ...s.block, ...changes } }));
   const changeCutting = (changes: Partial<JobSpec['cutting']>) => setSpec((s) => ({ ...s, cutting: { ...s.cutting, ...changes } }));
@@ -152,7 +194,7 @@ function Editor({ project }: { project: Project }) {
   const tight = !!job?.checks.some((check) => check.id === 'block' && check.level === 'error');
   const fit = (
     <button className="btn" style={{ gridColumn: '1/3' }} disabled={!job} onClick={() => {
-      if (!single) void work(() => arrange(spec, { parts: [] }));
+      if (!single) void work(async () => ({ ...await arrange(spec, parts, { parts: [] }), waiting }));
       else change({ block: roomy(job!.smallest_block, block.x, spec.foam), placement: { ...spec.placement, x: 0, z: 0 } });
     }}>{single ? 'Fit the block to the part' : 'Fit the block to the parts'}</button>
   );
@@ -175,7 +217,8 @@ function Editor({ project }: { project: Project }) {
             <input className="plain" aria-label="Project name" maxLength={80} value={spec.name} onChange={(e) => change({ name: e.target.value })} />
           </header>
         </section>
-        <PartsPanel spec={spec} source={source} active={active} busy={working} onActive={setActive} onWork={work} onRemove={removePart} />
+        <PartsPanel spec={spec} source={source} waiting={waiting} active={active} busy={working} onActive={setActive} onWork={work} onRemove={removePart}
+          onFiles={addFiles} onDrop={(index) => setWaiting(waiting.filter((_, i) => i !== index))} onMove={moveWaiting} />
         <section className="panel" aria-label="Shape">
           <header className="ph">
             <Icon path={shape.kind === 'wing_panel' ? mdiAirplane : shape.kind === 'step' ? mdiCubeOutline : shape.kind === 'text' ? mdiFormatText : mdiShapeOutline} />
