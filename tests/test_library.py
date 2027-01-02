@@ -80,3 +80,11 @@ def test_projects_from_before_the_slicer_are_kept(tmp_path: Path, machine: Machi
     spec = LibraryStore(tmp_path).library.projects[0].spec
     assert isinstance(spec.shape, WingPanel) and spec.shape.span == 600
     assert spec.cutting.speed == 2.5 and slice_part(spec, machine, tmp_path).ok
+
+
+def test_projects_from_before_the_steps_open_at_the_last_one(tmp_path: Path) -> None:
+    store = LibraryStore(tmp_path)
+    store.put_project(Project(id="new", spec=SPEC, unfinished=True))
+    assert LibraryStore(tmp_path).library.projects[0].unfinished
+    old = Project(id="old", spec=SPEC).model_dump(mode="json", exclude={"unfinished"})
+    assert not Project.model_validate(old).unfinished

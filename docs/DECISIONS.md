@@ -489,3 +489,19 @@ Owner's report: after opening a project the preview stays empty for seconds, and
   worked out again before it can be started. It is used only if it belongs to exactly the saved project.
 - The preview says what it waits for, large while there is nothing to see. Short waits after a change
   of a value show nothing, so that the preview does not flicker.
+
+## 2027-01-02: Prepare leads through four steps
+
+Owner's wish: the tabs should guide from one to the next, without getting in the way of somebody who
+knows what to do.
+
+- Foam, Parts, Entry, Simulate. Foam comes first because it is hard to change. As a part is always
+  open by then, the step names it and a block size that is enough.
+- All steps can be opened at any time. *Next* is only outlined; the blue *Cut this block* exists
+  only in the last step, so nothing is cut without having seen the simulation page.
+- Each step shows only its own settings. Checks are always visible. G-code is a view, not a step.
+- A step pulses only after it was skipped, never before one gets there, and a warning about the wire
+  entry is not mentioned before that step either. Errors show at once, but do not pulse.
+- A project opens at the last step once that was reached (`Project.unfinished`), on every device.
+  Before, it continues where it was left, or at Foam after the page was loaded again.
+- Slanted ends have no step Entry, because nothing can be chosen there. The test cut keeps its tabs.

@@ -81,6 +81,8 @@ class Project(_Model):
     """Name of the file it was made from, as the user knows it."""
     waiting: Annotated[tuple[BlockPart, ...], Field(max_length=MAX_WAITING)] = ()
     """Parts that did not fit into the block. They are listed, but not cut."""
+    unfinished: bool = False
+    """The steps in Prepare were not gone through to the last one yet, so it opens at the first."""
     sketch: Annotated[tuple[tuple[float, float], ...], Field(max_length=600)] = ()
     """Outline of the left end, for the small picture in lists."""
     changed: float = 0

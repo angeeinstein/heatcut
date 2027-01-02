@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { mdiLocationEnter, mdiRestore } from '@mdi/js';
 import type { Job, JobSpec, Point } from './api';
-import { Fold, Icon } from './parts';
+import { Icon } from './parts';
 
 /** The way into the part, or to the hole with this number in `Job.target`. */
 export type Way = 'part' | number;
@@ -34,15 +34,15 @@ const current = (job: Job | null, picked: Way | null): Way => {
   return picked === 'part' || (picked !== null && holes.includes(picked)) ? picked : holes[0] ?? 'part';
 };
 
-export function EntryPanel({ spec, job, picked, onPick, onChange, show }: EntryProps & { show: boolean }) {
+export function EntryPanel({ spec, job, picked, onPick, onChange }: EntryProps) {
   const now = current(job, picked);
   const ways: [Way, string][] = [['part', 'Into the part'], ...holesOf(job).map((hole, i): [Way, string] => [hole, `To hole ${i + 1}`])];
   return (
     <section className="panel" aria-label="Wire entry">
-      <Fold id="entry" show={show} title={<span className="row"><Icon path={mdiLocationEnter} />Wire entry</span>} summary={ways.some(([way]) => chosen(spec, way)) ? 'Chosen' : 'Automatic'}>
-      <div>
+      <header className="ph"><Icon path={mdiLocationEnter} /><h2>Wire entry</h2></header>
+      <div style={{ marginTop: -1 }}>
         {ways.map(([way, name]) => (
-          <div className="row" key={way}>
+          <div className="row" key={way} style={{ gap: 0 }}>
             <button className="li" style={{ flex: 1, minWidth: 0 }} aria-pressed={way === now} disabled={!job} onClick={() => onPick(way)}>
               <span className="name">{name}</span>
               <span className="mut small">{chosen(spec, way) ? 'Chosen' : 'Automatic'}</span>
@@ -54,7 +54,6 @@ export function EntryPanel({ spec, job, picked, onPick, onChange, show }: EntryP
           </div>
         ))}
       </div>
-      </Fold>
     </section>
   );
 }

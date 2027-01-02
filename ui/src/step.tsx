@@ -126,7 +126,7 @@ async function createWith(parts: BlockPart[], room: (base: Omit<JobSpec, 'block'
     ...first,
     cutting: { ...cuttingOf(material), less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
   } satisfies Omit<JobSpec, 'block'>;
-  const project = { id: newId(), material: material?.id ?? null };
+  const project = { id: newId(), material: material?.id ?? null, unfinished: true };
   if (parts.length === 1) {
     const { block, job } = await room(base);
     await put('/projects', { ...project, spec: { ...base, block }, source: name, sketch: job ? sketch(job) : [] });

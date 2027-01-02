@@ -257,6 +257,7 @@ export interface Project {
   material: string | null;
   source: string; // file name of the first part
   waiting: BlockPart[]; // found no room in the block, so they are listed but not cut
+  unfinished: boolean; // the last step of Prepare was never opened
   sketch: Point[];
   changed: number;
 }

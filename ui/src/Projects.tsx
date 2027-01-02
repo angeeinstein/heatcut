@@ -25,7 +25,7 @@ export async function create(library: Library, shape: Shape, name: string, mater
     cutting: { ...cuttingOf(material), less_power_if_thin: LESS_IF_THIN }, corner_bow: CORNER_BOW,
   };
   const id = newId();
-  if (await run(() => put('/projects', { id, spec, material: material?.id ?? null }))) go(`prepare/${id}`);
+  if (await run(() => put('/projects', { id, spec, material: material?.id ?? null, unfinished: true }))) go(`prepare/${id}`);
 }
 
 /** Letters get a thinner block than a wing, just large enough for them. */

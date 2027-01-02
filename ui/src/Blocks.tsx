@@ -123,7 +123,7 @@ export function FoamFields({ foam, onChange }: { foam: FoamSize | null; onChange
   return (
     <>
       <label className="fd" style={{ gridColumn: '1/3' }}>
-        <span>Cut from</span>
+        <span>Your foam</span>
         <select value={shown} onChange={(e) => choose(e.target.value)}>
           <option value="any">Any size</option>
           <option value="xps">Sheet 1250 × 600 mm</option>
