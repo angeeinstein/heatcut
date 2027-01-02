@@ -1,20 +1,21 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import {
-  mdiAlertOctagonOutline, mdiClose, mdiCogs, mdiFileMultipleOutline, mdiFlash, mdiFullscreen, mdiFullscreenExit, mdiHistory, mdiLayersOutline,
+  mdiClose, mdiCogs, mdiFileMultipleOutline, mdiFlash, mdiFullscreen, mdiFullscreenExit, mdiHistory, mdiLayersOutline,
   mdiMonitorDashboard, mdiTuneVertical, mdiVectorPolyline,
 } from '@mdi/js';
 import { Advanced } from './Advanced';
 import { post } from './api';
+import { BodiesDialog } from './Bodies';
 import { Dashboard } from './Dashboard';
 import { FilePicker } from './files';
 import { History } from './History';
 import { Materials } from './Materials';
 import { LockButton, PinRequest } from './Pin';
-import { Icon } from './parts';
+import { Icon, StopButton } from './parts';
 import { Keyboard } from './Keyboard';
 import { Prepare } from './Prepare';
 import { Projects } from './Projects';
-import { Settings } from './Settings';
+import { LeaveDialog, Settings } from './Settings';
 import { DropZone, FileDialogs, OpenButton } from './step';
 import { go, run, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
@@ -50,9 +51,7 @@ export function App() {
         <FullScreen />
         {power > 0 && <span className="row heat n" role="status"><Icon path={mdiFlash} />{power.toFixed(0)} W</span>}
         <LockButton />
-        <button className="btn stopb" onClick={() => run(() => post('/emergency-stop'))}>
-          <Icon path={mdiAlertOctagonOutline} />STOP
-        </button>
+        <StopButton />
       </header>
       <nav className="nav" aria-label="Main">
         {Object.entries(PAGES).map(([id, [title, icon]]) => (
@@ -65,9 +64,11 @@ export function App() {
         <Banner />
         <Safe key={current}>{PAGES[current]![2](argument)}</Safe>
       </main>
+      <LeaveDialog />
       <PinRequest />
       <FilePicker />
       <FileDialogs />
+      <BodiesDialog />
       <DropZone />
       {TOUCHSCREEN && <Keyboard />}
       {toast && (

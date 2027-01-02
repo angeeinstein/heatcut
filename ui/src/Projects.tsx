@@ -4,7 +4,7 @@ import type { Block, Job, JobSpec, Library, Project, Shape } from './api';
 import { CORNER_BOW, LESS_IF_THIN, newId, post, put, remove } from './api';
 import { Confirm, Icon, Thumbnail, day, describeAll } from './parts';
 import { cuttingOf } from './paces';
-import { FLAT_ROOM, OpenButton, roomy } from './step';
+import { FLAT_ROOM, OpenArea, OpenButton, roomy } from './step';
 import { go, run, useStore } from './store';
 
 export type SimpleKind = Exclude<Shape['kind'], 'step' | 'outline' | 'foam_test'>;
@@ -35,13 +35,15 @@ async function createText(library: Library): Promise<void> {
   await run(async () => create(library, shape, 'New text', undefined, roomy((await post<Job>('/job/preview', spec)).smallest_block, 300)));
 }
 
-export function NewButtons() {
+/** With `labels` they are named on phones, too. */
+export function NewButtons({ labels }: { labels?: boolean }) {
+  const className = labels ? '' : 'hs';
   const library = useStore((s) => s.library);
   return (
     <>
-      <button className="btn" aria-label="New wing" title="New wing" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.wing_panel, 'New wing')}><Icon path={mdiAirplane} /><span className="hs">New wing</span></button>
-      <button className="btn" aria-label="New text" title="New text" disabled={!library} onClick={() => createText(library!)}><Icon path={mdiFormatText} /><span className="hs">New text</span></button>
-      <button className="btn" aria-label="New shape" title="New shape" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.rectangle, 'New shape')}><Icon path={mdiShapeOutline} /><span className="hs">New shape</span></button>
+      <button className="btn" aria-label="New wing" title="New wing" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.wing_panel, 'New wing')}><Icon path={mdiAirplane} /><span className={className}>New wing</span></button>
+      <button className="btn" aria-label="New text" title="New text" disabled={!library} onClick={() => createText(library!)}><Icon path={mdiFormatText} /><span className={className}>New text</span></button>
+      <button className="btn" aria-label="New shape" title="New shape" disabled={!library} onClick={() => create(library!, DEFAULT_SHAPES.rectangle, 'New shape')}><Icon path={mdiShapeOutline} /><span className={className}>New shape</span></button>
     </>
   );
 }
@@ -85,7 +87,7 @@ export function Projects() {
           </tbody>
         </table>
       </div>
-      {library && !projects.length && <p className="pad mut">{search ? 'No project has this name.' : 'No projects yet. Open a STEP file or a drawing, or start with a wing, a text or a simple shape.'}</p>}
+      {library && !projects.length && (search ? <p className="pad mut">No project has this name.</p> : <div className="pad"><OpenArea /></div>)}
       {deleting && (
         <Confirm
           title={`Delete ${deleting.spec.name}?`} text="The project cannot be brought back. Its cuts stay in the history." action="Delete"

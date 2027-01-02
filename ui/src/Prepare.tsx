@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mdiAlertOutline, mdiAirplane, mdiChevronRight, mdiClipboardCheckOutline, mdiContentCut, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline,
-  mdiInformationOutline, mdiPencil, mdiShapeOutline, mdiShieldCheckOutline, mdiTuneVariant, mdiVectorPolyline, mdiViewGridOutline,
+  mdiInformationOutline, mdiPencil, mdiRedo, mdiUndo, mdiShapeOutline, mdiShieldCheckOutline, mdiTuneVariant, mdiVectorPolyline, mdiViewGridOutline,
 } from '@mdi/js';
 import type { BlockPart, FoamTest, Job, JobSpec, Library, Material, Mesh, Placement, Position, Project, Shape } from './api';
 import { AXES, get, partsOf, post, put } from './api';
@@ -17,9 +17,10 @@ import { PACES, PaceChoice, Photo, cuttingOf, paceOf } from './paces';
 import { BlocksPanel, FoamFields, type CutKind, stepsOf } from './Blocks';
 import { ShapeFields, StepFields } from './ShapeFields';
 import { type Mark, STEPS, type Step, Stepper, progress } from './steps';
-import { OpenButton, moveToNewProject, readParts, roomy } from './step';
+import { OpenArea, moveToNewProject, readParts, roomy } from './step';
 import { run, showError, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
+import { incomplete, useUndo, useUndoKeys } from './undo';
 import { EntryPanel, EntryView, type EntryProps, type Way } from './WireEntry';
 
 // The text editor is large and rarely needed, so it is loaded when it is opened.
@@ -43,8 +44,11 @@ export function Prepare({ id }: { id: string }) {
   if (project) return <Editor key={`${project.id} ${waited}`} project={project} />;
   return (
     <section className="panel" aria-label="Prepare">
-      <header className="ph"><Icon path={mdiVectorPolyline} /><h2>Prepare</h2><span className="sp" /><NewButtons /><span style={{ marginRight: 4 }}><OpenButton /></span></header>
-      <p className="pad mut">Open a project, or one or more STEP files and drawings{TOUCHSCREEN ? '' : ', which you can also drop here'}. Several files are put into one block. Or start with a wing, a text or a simple shape.</p>
+      <header className="ph"><Icon path={mdiVectorPolyline} /><h2>Prepare</h2></header>
+      <div className="pad stack">
+        <OpenArea />
+        <div className="row wrap"><span className="mut">Or start with</span><NewButtons labels /></div>
+      </div>
     </section>
   );
 }
@@ -135,7 +139,12 @@ function Editor({ project }: { project: Project }) {
   }, []);
 
   // Slice after every change, and save it unless the values make no sense.
+  const missing = incomplete(spec); // the step with an empty field
   useEffect(() => {
+    if (missing) {
+      setError('A number is missing. Its field is marked in red.');
+      return;
+    }
     let current = true;
     const old = new AbortController();
     const timer = setTimeout(async () => {
@@ -171,6 +180,18 @@ function Editor({ project }: { project: Project }) {
     // Only once, when the last step is reached.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unfinished, saved]);
+
+  const [undone, setUndone] = useState(0); // fields that keep their own text start again
+  const { undo, redo } = useUndo(project.id, { spec, source, waiting, material: materialId }, (old) => {
+    setSpec(old.spec);
+    setSource(old.source);
+    setWaiting(old.waiting);
+    setMaterialId(old.material);
+    setActive((a) => Math.min(a, old.spec.others?.length ?? 0));
+    setPicked(null);
+    setUndone((n) => n + 1);
+  });
+  useUndoKeys(working ? null : undo, working ? null : redo);
 
   const change = (changes: Partial<JobSpec>) => setSpec((s) => ({ ...s, ...changes }));
   const parts = partsOf(spec, source);
@@ -291,13 +312,16 @@ function Editor({ project }: { project: Project }) {
       </div>
     )}
     <div className="prep wiz">
-      <fieldset className="stack" disabled={locks && step !== 'cut'}>
+      <div className="stack">
         <section className="panel" aria-label="Project">
-          <header className="ph" style={{ paddingRight: 12 }}>
+          <header className="ph" style={{ gap: 8 }}>
             <Icon path={mdiVectorPolyline} />
-            <input className="plain" aria-label="Project name" maxLength={80} disabled={locks} value={spec.name} onChange={(e) => change({ name: e.target.value })} />
+            <input className="plain" aria-label="Project name" title={spec.name} maxLength={80} disabled={locks} value={spec.name} onChange={(e) => change({ name: e.target.value })} />
+            <button className="ib" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!undo || working} onClick={() => undo?.()}><Icon path={mdiUndo} /></button>
+            <button className="ib" style={{ marginLeft: -8 }} title="Redo (Ctrl+Y)" aria-label="Redo" disabled={!redo || working} onClick={() => redo?.()}><Icon path={mdiRedo} /></button>
           </header>
         </section>
+        <fieldset className="stack" disabled={locks && step !== 'cut'}>
         {step === 'foam' && <ToCut parts={parts} job={job} />}
         {step === 'parts' && <>
         <PartsPanel spec={spec} source={source} waiting={waiting} active={active} busy={working} onActive={setActive} onWork={work} onRemove={removePart}
@@ -340,16 +364,16 @@ function Editor({ project }: { project: Project }) {
           <header className="ph"><Icon path={mdiCubeOutline} /><h2>Foam block</h2></header>
           {(splits || tight) && (
             <div className="pad g2" style={{ gap: '14px 10px' }}>
-              {splits && <FoamFields foam={spec.foam ?? null} onChange={pickFoam} />}
+              {splits && <FoamFields key={undone} foam={spec.foam ?? null} onChange={pickFoam} />}
               {splits && !spec.foam && <p className="mut small" style={{ gridColumn: '1/3' }}>HeatCut uses the smallest block that fits. Choose a size if you already have a piece of foam.</p>}
               {tight && fit}
             </div>
           )}
-          <Fold id="block" show={!splits} title="Size" summary={`${block.length} × ${block.width} × ${block.height} mm`}>
+          <Fold id="block" show={!splits} title="Size" summary={`${[block.length, block.width, block.height].map((size) => (Number.isNaN(size) ? '?' : size)).join(' × ')} mm`}>
             <div className="pad g2" style={{ gap: '14px 10px' }}>
-              <NumberField label="Length" unit="mm" value={block.length} onChange={(length) => changeBlock({ length })} />
-              <NumberField label="Width" unit="mm" value={block.width} onChange={(width) => changeBlock({ width })} />
-              <NumberField label="Height" unit="mm" value={block.height} onChange={(height) => changeBlock({ height })} />
+              <NumberField positive label="Length" unit="mm" value={block.length} onChange={(length) => changeBlock({ length })} />
+              <NumberField positive label="Width" unit="mm" value={block.width} onChange={(width) => changeBlock({ width })} />
+              <NumberField positive label="Height" unit="mm" value={block.height} onChange={(height) => changeBlock({ height })} />
               <NumberField label="Starts at x" unit="mm" value={block.x} onChange={(x) => changeBlock({ x })} />
               {!tight && fit}
             </div>
@@ -358,9 +382,10 @@ function Editor({ project }: { project: Project }) {
         )}
         {step === 'entry' && <EntryPanel spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setCode(false); }} onChange={change} />}
         {step === 'cut' && <Summary spec={spec} job={job} material={material} parts={parts} steps={steps} onStep={openStep} />}
-      </fieldset>
+        </fieldset>
+      </div>
       <Preview spec={spec} job={job} model={model} arranging={working} project={project.id} error={error} busy={checked !== spec} onCut={() => setAsking(true)} view={view} setView={(name) => { if (name === 'shape' || name === 'layout') setLook(name); }}
-        guide={{ steps, step, visited, open: openStep, code, onCode: () => setCode(!code), left: waiting.length }} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)} />
+        guide={{ steps, step, visited, open: openStep, code, onCode: () => setCode(!code), left: waiting.length, missing }} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)} />
       <div className="stack">
         {(step === 'foam' || step === 'cut') && single && stepsOf(job?.panels ?? []).length > 1 && <fieldset disabled={edited}><BlocksPanel project={project} spec={spec} job={job} onPick={pickCut} /></fieldset>}
         {step === 'foam' && <section className="panel" aria-label="Cutting">
@@ -388,8 +413,8 @@ function Editor({ project }: { project: Project }) {
             <Fold id="cutting" show={!material} title="Fine-tuning" summary={`${cutting.speed} mm/s, ${cutting.power} W`}>
             <div className="pad stack">
             <div className="g2" style={{ gap: '14px 10px' }}>
-              <NumberField label="Speed" unit="mm/s" value={cutting.speed} onChange={(speed) => changeCutting({ speed })} />
-              <NumberField label="Wire power" unit="W" value={cutting.power} onChange={(power) => changeCutting({ power })} />
+              <NumberField positive label="Speed" unit="mm/s" value={cutting.speed} onChange={(speed) => changeCutting({ speed })} />
+              <NumberField positive label="Wire power" unit="W" value={cutting.power} onChange={(power) => changeCutting({ power })} />
               <NumberField label="Melted gap" unit="mm" value={cutting.kerf} onChange={(kerf) => changeCutting({ kerf })} />
               <NumberField label="Wire lag" unit="mm" value={cutting.lag ?? 0} onChange={(lag) => changeCutting({ lag })} />
               <NumberField
@@ -427,7 +452,7 @@ function Editor({ project }: { project: Project }) {
       {question === 'discard' && (
         <Confirm
           title="Discard your edits?" action="Discard" onYes={() => change({ gcode: null })} onClose={() => setQuestion(null)}
-          text="The G-code is made from the shape again. Your edits cannot be brought back."
+          text="The G-code is made from the shape again. You can undo this until the page is loaded again."
         />
       )}
       {editing !== null && (
@@ -612,13 +637,14 @@ interface Guide {
   code: boolean;
   onCode: () => void;
   left: number; // parts without room in the block
+  missing: 'foam' | 'parts' | null; // the step with an empty field
 }
 
 /** What stands around the preview of a test cut, which has steps of its own. */
 export interface Frame { header: ReactNode; status: Status | null; buttons: (cut: ReactNode) => ReactNode }
 
 /** What is wrong in which step. */
-function marksOf({ step, visited, left }: Guide, job: Job | null, alerts: Partial<Record<View, string>>): Partial<Record<Step, Mark>> {
+function marksOf({ step, visited, left, missing }: Guide, job: Job | null, alerts: Partial<Record<View, string>>): Partial<Record<Step, Mark>> {
   const wrong = (...ids: string[]) => job?.checks.find(({ id, level }) => level === 'error' && ids.includes(id))?.text;
   const early = !reachedEntry(visited);
   // Nothing pulses before one got there. The colour alone already tells that something is wrong.
@@ -632,8 +658,9 @@ function marksOf({ step, visited, left }: Guide, job: Job | null, alerts: Partia
     if (text) marks[name] = { tone: error ? 'bad' : 'warn', text, pulse: !!alert && passed(name) };
   };
   const room = left > 0 && noRoom(left);
-  mark('foam', wrong('block'), tooSmall(job) ?? room);
-  mark('parts', wrong('parts', 'block'), alerts.layout ?? room, alerts.layout);
+  const empty = (name: Step) => (missing === name ? 'A number is missing' : undefined);
+  mark('foam', empty('foam') ?? wrong('block'), tooSmall(job) ?? room);
+  mark('parts', empty('parts') ?? wrong('parts', 'block'), alerts.layout ?? room, alerts.layout);
   mark('entry', wrong('route'), !early && alerts.entry, alerts.entry);
   return marks;
 }

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { NoPin } from './admin';
-import type { Axis, Foam, Job, Jog, Library, MachineInfo, Mesh, PowerStatus, StateMessage, UpdateStatus } from './api';
+import type { Axis, Foam, Job, Jog, Library, MachineInfo, Mesh, PowerStatus, StateMessage, StepFile, UpdateStatus } from './api';
 import { get as fetchJson, post } from './api';
 
 export type Theme = 'dark' | 'light';
@@ -8,6 +8,8 @@ export interface ConsoleLine { id: number; time: number; kind: 'sent' | 'answer'
 
 /** `model` is there as soon as the file was read, long before the cut is worked out. */
 export interface Incoming { name: string; model: Mesh[] | null; project: string | null }
+
+export interface Unsaved { save: (() => Promise<boolean>) | null } // null while something is wrong with them
 
 interface Store {
   online: boolean; // connected to HeatCut itself, not to the machine
@@ -21,6 +23,7 @@ interface Store {
   incoming: Incoming | null; // what is being opened as a new project, or was opened last
   adding: { locked: boolean; add: (files: File[]) => void } | null; // the project that is open in Prepare
   asking: File[] | null; // the user has to say where these shall go
+  choosing: { name: string; bodies: StepFile['bodies']; answer: (chosen: number[]) => void } | null; // a file with several bodies
   problems: { name: string; text: string }[]; // files that could not be used, or not all of them
   waited: number; // counts work that ended after its project was left, and changed it
   foam: Foam | null; // on the simulated table, while it is watched
@@ -29,6 +32,8 @@ interface Store {
   heat: { time: number; power: number }[]; // the last minute
   toast: { id: number; text: string } | null;
   page: string;
+  unsaved: Unsaved | null; // typed values that are lost when the page is left
+  leaving: string | null; // the page to go to, once the user has said what happens to them
   theme: Theme;
   handSpeed: number; // mm/s
   handPower: number; // W
@@ -52,6 +57,7 @@ export const useStore = create<Store>(() => ({
   incoming: null,
   adding: null,
   asking: null,
+  choosing: null,
   problems: [],
   waited: 0,
   foam: null,
@@ -60,6 +66,8 @@ export const useStore = create<Store>(() => ({
   heat: [],
   toast: null,
   page: page(),
+  unsaved: null,
+  leaving: null,
   theme: localStorage.getItem('heatcut.theme') === 'light' ? 'light' : 'dark',
   handSpeed: 10,
   handPower: 20,
@@ -72,7 +80,22 @@ export const useStore = create<Store>(() => ({
 const set = useStore.setState;
 const read = useStore.getState;
 
-window.addEventListener('hashchange', () => set({ page: page() }));
+window.addEventListener('hashchange', () => {
+  const [to, { page: from, unsaved }] = [page(), read()];
+  if (unsaved && to !== from) {
+    history.replaceState(null, '', `#/${from}`);
+    set({ leaving: to });
+  } else set({ page: to });
+});
+window.addEventListener('beforeunload', (e) => { if (read().unsaved) e.preventDefault(); });
+
+/** Goes on to the page that had to wait. */
+export function leave(): void {
+  const { leaving } = read();
+  set({ unsaved: null, leaving: null });
+  if (leaving !== null) go(leaving);
+}
+
 export const go = (to: string) => { location.hash = `/${to}`; };
 
 export function setTheme(theme: Theme): void {
@@ -144,6 +167,7 @@ function loadAgain(): void {
 function receive(live: StateMessage): void {
   const { live: before, update } = read();
   if (update && live.update && update.installed.commit !== live.update.installed.commit) {
+    set({ unsaved: null });
     location.reload(); // the interface was updated too
     return;
   }

@@ -26,15 +26,15 @@ const plan = (name: string, like: string, block: Block) => post<FoamTest>('/foam
 function BlockFields({ block, onChange }: { block: Block; onChange: (block: Block) => void }) {
   return (
     <div className="g2" style={{ gap: '14px 10px' }}>
-      <NumberField label="Length" unit="mm" value={block.length} onChange={(length) => onChange({ ...block, length })} />
-      <NumberField label="Width" unit="mm" value={block.width} onChange={(width) => onChange({ ...block, width })} />
-      <NumberField label="Height" unit="mm" value={block.height} onChange={(height) => onChange({ ...block, height })} />
+      <NumberField positive label="Length" unit="mm" value={block.length} onChange={(length) => onChange({ ...block, length })} />
+      <NumberField positive label="Width" unit="mm" value={block.width} onChange={(width) => onChange({ ...block, width })} />
+      <NumberField positive label="Height" unit="mm" value={block.height} onChange={(height) => onChange({ ...block, height })} />
       <NumberField label="Starts at x" unit="mm" value={block.x} onChange={(x) => onChange({ ...block, x })} />
     </div>
   );
 }
 
-const valid = (block: Block) => Object.values(block).every((value) => !Number.isNaN(value));
+const valid = ({ x, length, width, height }: Block) => !Number.isNaN(x) && length > 0 && width > 0 && height > 0;
 
 /** Asks for the foam and the piece of scrap, and makes a project of it. */
 export function StartFoamTest({ material, onClose }: { material: Material | null; onClose: () => void }) {
@@ -149,7 +149,8 @@ export function FoamTestEditor({ project, test }: { project: Project; test: Foam
   const [spec, setSpec] = useState(project.spec);
   const [block, setBlock] = useState(project.spec.block);
   const [job, setJob] = useState<Job | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [refused, setError] = useState<string | null>(null);
+  const error = valid(block) ? refused : 'A number is missing. Its field is marked in red.';
   const [asking, setAsking] = useState(false);
   const [code, setCode] = useState(false); // the G-code is shown instead of the step
   const [focused, setFocused] = useState<number | null>(null); // the strip whose thickness is being typed
@@ -465,15 +466,15 @@ function Measurements({ project, test, block, job, entered, setEntered, onFocus 
             <div key={i} onFocus={() => onFocus(i)} onBlur={() => onFocus(null)}>
               <b className="n">{i + 1}</b>
               <span className="n small">{speed} mm/s<br /><span className="mut">{power} W</span></span>
-              <NumberField label="" unit="mm" value={entered.strips[i]!.thickness ?? NaN} onChange={(value) => strip(i, { thickness: number(value) })} name={fieldOf(i)} />
+              <NumberField label="" unit="mm" optional value={entered.strips[i]!.thickness ?? NaN} onChange={(value) => strip(i, { thickness: number(value) })} name={fieldOf(i)} />
               <input type="checkbox" aria-label={`Strip ${i + 1} is clean`} checked={entered.strips[i]!.clean} onChange={(e) => strip(i, { clean: e.target.checked })} />
             </div>
           ))}
         </div>
         {test.slit && (
           <div className="g2">
-            <NumberField label="Slit at the side" unit="mm" value={entered.side ?? NaN} onChange={(side) => setEntered((e) => ({ ...e, side: number(side) }))} />
-            <NumberField label="In the middle" unit="mm" value={entered.middle ?? NaN} onChange={(middle) => setEntered((e) => ({ ...e, middle: number(middle) }))} />
+            <NumberField label="Slit at the side" unit="mm" optional value={entered.side ?? NaN} onChange={(side) => setEntered((e) => ({ ...e, side: number(side) }))} />
+            <NumberField label="In the middle" unit="mm" optional value={entered.middle ?? NaN} onChange={(middle) => setEntered((e) => ({ ...e, middle: number(middle) }))} />
           </div>
         )}
       </div>
