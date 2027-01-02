@@ -504,4 +504,17 @@ knows what to do.
   entry is not mentioned before that step either. Errors show at once, but do not pulse.
 - A project opens at the last step once that was reached (`Project.unfinished`), on every device.
   Before, it continues where it was left, or at Foam after the page was loaded again.
-- Slanted ends have no step Entry, because nothing can be chosen there. The test cut keeps its tabs.
+- Slanted ends have no step Entry, because nothing can be chosen there. The test cut keeps its tabs
+  (changed the same day, see below).
+
+## 2027-01-02: The test cut of a foam leads through four steps
+
+Owner's wish: guide through the test like through Prepare. It uses the same stepper and bar.
+
+- Scrap, Cut, Measure, Save. All of them can be opened at any time, and G-code stays a view.
+- A step is ticked when its work is done, not when it was seen: the history has a finished cut of
+  exactly this test, two strips are measured, the material has the new settings.
+- Once the test was cut, its project opens at Measure. *Cut this block* then becomes *Cut again*.
+- A drawing of the block shows where each numbered strip lies, because they look alike.
+- The settings are worked out when Save is opened, next to those that were saved until now.
+- What was measured belongs to one plan. Another scrap size that changes the strips clears it.

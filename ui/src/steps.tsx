@@ -1,4 +1,4 @@
-// The steps that lead through Prepare. All of them can be opened at any time.
+// The steps that lead through Prepare and through a test cut. All of them can be opened at any time.
 import { mdiCheck, mdiCodeBraces } from '@mdi/js';
 import { Icon } from './parts';
 
@@ -11,10 +11,10 @@ export interface Mark { tone: 'warn' | 'bad'; text: string; pulse: boolean }
 /** How far a project was gone through, until the page is loaded again. */
 export const progress = new Map<string, { step: Step; visited: ReadonlySet<Step> }>();
 
-export function Stepper({ steps, step, visited, marks = {}, code, onStep, onCode }: {
-  steps: readonly (readonly [Step, string])[]; step: Step; visited: ReadonlySet<Step>; marks?: Partial<Record<Step, Mark>>;
+export function Stepper<Name extends string>({ steps, step, visited, marks = {}, code, onStep, onCode }: {
+  steps: readonly (readonly [Name, string])[]; step: Name; visited: ReadonlySet<Name>; marks?: Partial<Record<Name, Mark>>;
   code: boolean; // the G-code is shown instead of the step
-  onStep?: (step: Step) => void; onCode?: () => void;
+  onStep?: (step: Name) => void; onCode?: () => void;
 }) {
   return (
     <header className="ph wizh">

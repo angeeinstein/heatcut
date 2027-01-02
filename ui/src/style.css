@@ -143,7 +143,6 @@ input[type=checkbox]{width:22px;height:22px}}
 .nav button{flex:1;min-width:0;height:54px;flex-direction:column;justify-content:center;gap:3px;padding:0;font-size:10px;letter-spacing:0;border:0;border-top:2px solid transparent}
 .nav button[aria-current=page]{border-top-color:var(--ac)}
 .hs,.tbl .wide{display:none!important}
-.ph .views{flex:1;width:auto;padding:0 8px 0 0}
 .main{padding:8px}
 .toast{bottom:64px}}
 
@@ -165,7 +164,6 @@ input[type=checkbox]{width:22px;height:22px}}
 .view3d.tall.end{--around:232px}
 .view3d.tall.code-view{--around:250px}
 .main:has(>.banner) .view3d.tall{height:calc(100dvh - var(--around) - 64px)}
-.views{width:340px;padding-right:8px}
 .two{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .cutbar{min-height:62px}
 .unknown b{color:var(--m)!important}
@@ -184,7 +182,6 @@ textarea.box{width:100%;min-height:130px;resize:vertical;border:1px solid var(--
 @media(max-width:900px){.view3d,.view3d.low{height:clamp(240px,42dvh,560px)}
 .prep>:nth-child(2){order:-2}
 .prep>:nth-child(3){order:-1}
-.prep.guided>:first-child{order:-3}
 .view3d.tall,.view3d.tall.less,.view3d.tall.end,.view3d.tall.code-view,.main:has(>.banner) .view3d.tall{height:clamp(240px,48dvh,640px)}}
 .hc .fd input:focus-visible,.hc .fd select:focus-visible{outline:0}
 @media(max-width:900px){.tbl td{white-space:nowrap}
@@ -228,8 +225,9 @@ fieldset:disabled{opacity:.55}
 .photo{width:40px;height:40px;object-fit:cover;border-radius:4px;display:block;flex:none}
 .photo.large{width:88px;height:88px}
 .strips{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px 12px;align-items:center}
-.strips .fd{width:110px;margin:0}
-.steps{margin:0;padding-left:30px;display:flex;flex-direction:column;gap:8px}
+.strips>div{display:contents}
+.strips .fd{width:96px;margin:0}
+.hc .steps{padding:12px 12px 12px 28px;display:flex;flex-direction:column;gap:8px}
 .tbl.tight td,.tbl.tight th{padding:7px 6px}
 .dialog.sheet{width:min(820px,calc(100vw - 24px))}
 @media print{body:has(.sheet[open]) .hc{visibility:hidden;height:0;overflow:hidden}
@@ -307,3 +305,12 @@ fieldset:disabled{opacity:.55}
 .gc{padding:0 10px}
 .cutb{padding:0 14px}
 .hc:has(.wiz)~.toast,.hc:has(.wiz) .toast{bottom:124px}}
+.strip{cursor:pointer}
+.strip rect{fill:var(--fm);fill-opacity:.45}
+.strip.in rect{fill-opacity:1}
+.strip.now rect{stroke:var(--ac);stroke-width:2.5}
+.strip text{fill:var(--t);text-anchor:middle;dominant-baseline:central;font-weight:500;paint-order:stroke;stroke:var(--p)}
+.strip.in text{fill:#111;stroke:var(--fm)}
+@media(max-width:900px){.main .wiz .view3d.tall.strips-view{height:clamp(160px,28dvh,400px)!important}}
+.settle{padding:16px;display:flex;flex-direction:column;gap:14px}
+.settle h3{margin:0;font-size:14px;font-weight:500}

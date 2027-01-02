@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  mdiAlertOutline, mdiAirplane, mdiChevronRight, mdiClipboardCheckOutline, mdiContentCut, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan,
+  mdiAlertOutline, mdiAirplane, mdiChevronRight, mdiClipboardCheckOutline, mdiContentCut, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline,
   mdiInformationOutline, mdiPencil, mdiShapeOutline, mdiShieldCheckOutline, mdiTuneVariant, mdiVectorPolyline, mdiViewGridOutline,
 } from '@mdi/js';
 import type { BlockPart, FoamTest, Job, JobSpec, Library, Material, Mesh, Placement, Position, Project, Shape } from './api';
@@ -58,7 +58,7 @@ function Opening() {
     <div className="prep wiz">
       <section className="panel" aria-label="Project"><header className="ph" style={{ paddingRight: 12 }}><Icon path={mdiVectorPolyline} /><h2>{name}</h2></header></section>
       <section className="panel" aria-label="Preview">
-        <Stepper steps={STEPS} step="foam" visited={new Set()} code={false} />
+        <Stepper steps={STEPS} step="foam" visited={new Set<Step>()} code={false} />
         <div className="stage">
           <MachineView className="tall" focus solid job={null} model={model} hot instant position={null} done={0} />
           <Waiting text={opening || 'Opening the project…'} empty={!model} />
@@ -546,10 +546,10 @@ export function Checks(props: { spec: JobSpec; job: Job | null; error: string | 
   );
 }
 
-type Status = [icon: string, tone: string, text: string];
+export type Status = [icon: string, tone: string, text: string];
 
 /** Stays below the preview, so that going on never needs scrolling. */
-function CutBar({ status: [icon, tone, text], children }: { status: Status; children: ReactNode }) {
+export function CutBar({ status: [icon, tone, text], children }: { status: Status; children: ReactNode }) {
   return (
     <div className="row pad bt cutbar">
       <span className={tone}><Icon path={icon} /></span><span className="two" role="status" style={{ flex: 1 }}>{text}</span>
@@ -568,8 +568,7 @@ function wireAt(job: Job, time: number): { position: Position; index: number } {
   return { index, position: Object.fromEntries(AXES.map((x) => [x, a[x] + (b[x] - a[x]) * part])) as Position };
 }
 
-/** The tabs, if there are no steps. Parts can be seen in 3D ('shape') or from the side ('layout'). */
-const TABS: readonly (readonly [View, string])[] = [['shape', 'Parts'], ['cut', 'Simulate'], ['code', 'G-code']];
+/** Parts can be seen in 3D ('shape') or from the side ('layout'). */
 type Look = 'shape' | 'layout';
 const LOOKS = [['shape', '3D'], ['layout', 'Side view']] as const;
 const ignore = () => {};
@@ -615,6 +614,9 @@ interface Guide {
   left: number; // parts without room in the block
 }
 
+/** What stands around the preview of a test cut, which has steps of its own. */
+export interface Frame { header: ReactNode; status: Status | null; buttons: (cut: ReactNode) => ReactNode }
+
 /** What is wrong in which step. */
 function marksOf({ step, visited, left }: Guide, job: Job | null, alerts: Partial<Record<View, string>>): Partial<Record<Step, Mark>> {
   const wrong = (...ids: string[]) => job?.checks.find(({ id, level }) => level === 'error' && ids.includes(id))?.text;
@@ -641,8 +643,8 @@ const tooSmall = (job: Job | null) => job?.checks.find(({ id, level }) => id ===
 
 const noRoom = (count: number) => `${count > 1 ? `${count} parts do` : '1 part does'} not fit in this foam`;
 
-export function Preview(props: { spec: JobSpec; job: Job | null; model?: Mesh[] | null; arranging?: boolean; project: string; error: string | null; busy: boolean; onCut: () => void; view: View; setView: (view: View) => void; guide?: Guide; onEdit?: () => void; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
-  const { job, view, setView, spec, error, busy, guide } = props;
+export function Preview(props: { spec: JobSpec; job: Job | null; model?: Mesh[] | null; arranging?: boolean; project: string; error: string | null; busy: boolean; onCut: () => void; view: View; setView?: (view: View) => void; guide?: Guide; frame?: Frame; onEdit?: () => void; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
+  const { job, view, setView = ignore, spec, error, busy, guide, frame } = props;
   const views: View[] = !guide ? ['shape', 'cut', 'code'] : spec.cut === 'ends' ? ['shape', 'cut', 'code'] : ['shape', 'layout', 'entry', 'cut', 'code'];
   const { alerts, warned } = useAlerts(props.project, spec, job, view, views);
   const [time, setTime] = useState(0);
@@ -683,7 +685,8 @@ export function Preview(props: { spec: JobSpec; job: Job | null; model?: Mesh[] 
   const waiting = opening || (props.arranging ? 'Arranging the parts…' : busy && !error ? 'Working out the cut…' : '');
 
   const play = () => { setTime(0); setPlaying(true); };
-  const simulate = () => { play(); setView('cut'); };
+  // The steps of a test cut are opened outside of this.
+  useEffect(() => { if (!guide && view === 'cut' && time === 0) play(); }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
   const openStep = (step: Step) => {
     if (step === 'cut' && guide!.step !== 'cut') play();
     guide!.open(step);
@@ -711,21 +714,15 @@ export function Preview(props: { spec: JobSpec; job: Job | null; model?: Mesh[] 
       return fine(count > 1 ? `${count} parts in the block` : 'The part is in the block');
     }
     if (guide?.step === 'entry') return fine(spec.entry || spec.hole_entries?.length ? 'You chose where the wire comes in' : 'Chosen automatically, no need to change it');
+    if (frame?.status) return frame.status;
     if (machine) return [mdiAlertOutline, 'heat', machine];
     return [...(warned || left ? [mdiAlertOutline, 'heat'] as const : [mdiCheckCircleOutline, 'ok'] as const), `Ready, ${duration(job.cutting_time)}`];
   })();
-  const cut = <button className={guide ? 'btn pri cutb' : 'btn pri'} disabled={!!problem || busy || !!machine} onClick={props.onCut}>{guide && <Icon path={mdiContentCut} />}Cut this block</button>;
+  const cut = <button className="btn pri cutb" disabled={!!problem || busy || !!machine} onClick={props.onCut}><Icon path={mdiContentCut} />Cut this block</button>;
 
   return (
     <section className="panel" aria-label="Preview">
-      {guide ? <Stepper {...guide} marks={marksOf(guide, job, alerts)} onStep={openStep} /> : (
-        <header className="ph">
-          <Icon path={mdiCubeScan} className="hs" /><h2 className="hs">Preview</h2><span className="sp hs" />
-          <div className="views">
-            <Seg label="View" value={view} onChange={(tab) => (tab === 'cut' && view !== 'cut' && time === 0 ? simulate() : setView(tab))} options={TABS} />
-          </div>
-        </header>
-      )}
+      {guide ? <Stepper {...guide} marks={marksOf(guide, job, alerts)} onStep={openStep} /> : frame?.header}
       <div className="stage">
       {guide?.step === 'parts' && !guide.code && views.includes('layout') && <Seg className="seg look" label="Look at the parts" value={view} onChange={setView} options={LOOKS} alerts={alerts} />}
       {view === 'code' ? <Code spec={props.spec} ready={!busy && !error && !job?.checks.some((check) => check.level === 'error')} onEdit={props.onEdit} />
@@ -765,12 +762,7 @@ export function Preview(props: { spec: JobSpec; job: Job | null; model?: Mesh[] 
               </button>
             ) : cut}
           </>
-        ) : (
-          <>
-            {view !== 'cut' && <button className="btn" disabled={!!error || busy || !job || job.times.length < 2} onClick={simulate}>Simulate</button>}
-            {cut}
-          </>
-        )}
+        ) : frame?.buttons(cut)}
       </CutBar>
     </section>
   );
