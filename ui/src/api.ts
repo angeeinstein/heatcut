@@ -215,10 +215,13 @@ export interface Job {
   expected_deviation: number | null;
 }
 
+/** What the bodies of a STEP file look like, in the coordinates of the file. */
+export interface Mesh { positions: number[]; indices: number[] }
+
 export interface Direction { wire_axis: number[]; cuttable: boolean; panels: unknown[]; size: [number, number, number]; reason: string }
 export interface StepFile {
   file: string;
-  bodies: { name: string; size: [number, number, number]; directions: Direction[] }[];
+  bodies: { name: string; size: [number, number, number]; mesh: Mesh; directions: Direction[] }[];
 }
 
 export interface Drawing { shape: OutlineShape; size: Point; ignored: string }

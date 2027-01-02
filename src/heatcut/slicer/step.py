@@ -8,6 +8,7 @@ special cases of cutting exact surfaces with planes.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -37,7 +38,21 @@ class Solid:
     preview_triangles: Indices
 
 
+def look(path: Path) -> list[tuple[Array, Indices]]:
+    """Coarse points and triangles of each body. Takes a fraction of the time of `read_step`."""
+    return [_coarse(shape) for _, shape in _open(path, path.stat().st_mtime_ns)]
+
+
 def read_step(path: Path) -> list[Solid]:
+    bodies = _open(path, path.stat().st_mtime_ns)
+    _open.cache_clear()  # the fine meshes stay with the shapes, and take a lot of memory
+    return [_mesh(shape, name) for name, shape in bodies]
+
+
+# A file is looked at first, and read completely right after that.
+@lru_cache(maxsize=1)
+def _open(path: Path, changed: int) -> list[tuple[str, object]]:
+    """Names and shapes of the bodies."""
     from OCP.IFSelect import IFSelect_ReturnStatus
     from OCP.Interface import Interface_Static
     from OCP.STEPControl import STEPControl_Reader
@@ -61,7 +76,7 @@ def read_step(path: Path) -> list[Solid]:
         name = ""
         if entity is not None and hasattr(entity, "Name") and entity.Name() is not None:
             name = entity.Name().ToCString().strip()
-        result.append(_mesh(solid, name or f"Body {number}"))
+        result.append((name or f"Body {number}", solid))
     return result
 
 
@@ -77,6 +92,13 @@ def _solids(shape: object) -> list[object]:
     return found
 
 
+def _coarse(shape: object) -> tuple[Array, Indices]:
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+
+    BRepMesh_IncrementalMesh(shape, _PREVIEW_TOLERANCE_MM, False, _PREVIEW_ANGLE, True)
+    return _triangles(shape)
+
+
 def _mesh(shape: object, name: str) -> Solid:
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -89,8 +111,7 @@ def _mesh(shape: object, name: str) -> Solid:
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
 
-    BRepMesh_IncrementalMesh(shape, _PREVIEW_TOLERANCE_MM, False, _PREVIEW_ANGLE, True)
-    preview_points, preview_triangles = _triangles(shape)
+    preview_points, preview_triangles = _coarse(shape)
     BRepTools.Clean_s(shape)
     size = float(np.ptp(preview_points, axis=0).max()) if len(preview_points) else 0.0
     tolerance = min(_LONG_PART_TOLERANCE_MM, max(MESH_TOLERANCE_MM, size / 40000))

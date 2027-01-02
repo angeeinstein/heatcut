@@ -12,7 +12,7 @@ import numpy as np
 from heatcut.config import MachineConfig
 from heatcut.jobs import JobError
 from heatcut.slicer.arrange import NoRoom, arrange
-from heatcut.slicer.contours import RingPair
+from heatcut.slicer.contours import Array, Indices, RingPair
 from heatcut.slicer.ends import plan_ends
 from heatcut.slicer.foam_test import plan_foam_test
 from heatcut.slicer.models import (
@@ -31,6 +31,7 @@ from heatcut.slicer.models import (
     SliceResult,
     SliceShape,
     StepFile,
+    StepLook,
     StepPart,
     Vector,
     WingPanel,
@@ -46,7 +47,7 @@ from heatcut.slicer.ruled import (
     turned,
 )
 from heatcut.slicer.shapes import parametric
-from heatcut.slicer.step import Solid, read_step
+from heatcut.slicer.step import Solid, look, read_step
 
 MAX_BODIES = 50
 MAX_BLOCKS = 60
@@ -184,12 +185,31 @@ def _slant_too_long(panel: Panel) -> bool:
     return False
 
 
+def look_at_step(path: Path) -> StepLook:
+    """Only the shape of the bodies, to show something while the rest is worked out."""
+    _changed(path)
+    bodies = look(path)
+    _check_number(len(bodies))
+    return StepLook(bodies=tuple(_preview(*body) for body in bodies))
+
+
+def _check_number(bodies: int) -> None:
+    if bodies > MAX_BODIES:
+        raise JobError(f"This file has {bodies} bodies. Up to {MAX_BODIES} are possible.")
+
+
+def _preview(points: Array, triangles: Indices) -> Mesh:
+    return Mesh(
+        positions=tuple(np.round(points, 2).ravel().tolist()),
+        indices=tuple(triangles.ravel().tolist()),
+    )
+
+
 def inspect_step(path: Path) -> StepFile:
     """Bodies of a file, and how each can be cut."""
     changed = _changed(path)
     solids = _solids(path, changed)
-    if len(solids) > MAX_BODIES:
-        raise JobError(f"This file has {len(solids)} bodies. Up to {MAX_BODIES} are possible.")
+    _check_number(len(solids))
     bodies = (_inspect(path, changed, i, solid) for i, solid in enumerate(solids))
     return StepFile(bodies=tuple(bodies))
 
@@ -224,10 +244,7 @@ def _inspect(path: Path, changed: int, body: int, solid: Solid) -> Body:
     return Body(
         name=solid.name[:80],
         size=(float(spread[0]), float(spread[1]), float(spread[2])),
-        mesh=Mesh(
-            positions=tuple(np.round(solid.preview_points, 2).ravel().tolist()),
-            indices=tuple(solid.preview_triangles.ravel().tolist()),
-        ),
+        mesh=_preview(solid.preview_points, solid.preview_triangles),
         directions=tuple(direction for _, direction in found),
     )
 

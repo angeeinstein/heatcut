@@ -110,11 +110,12 @@ function AirfoilField({ label, airfoil, onChange }: { label: string; airfoil: Ai
 const mm = (value: number) => Number(value.toFixed(1));
 
 /** Which body of the file is cut, and how it lies on the table. */
-export function StepFields({ shape, source, change }: {
+export function StepFields({ shape, source, change, ready }: {
   shape: StepShape; source: string; change: Set<BlockPart>;
+  ready: boolean; // the cut is shown; looking in all directions before would make the user wait for it
 }) {
   const [content, setContent] = useState<StepFile | null>(null);
-  useEffect(() => { get<StepFile>(`/files/${shape.file}`).then(setContent, showError); }, [shape.file]);
+  useEffect(() => { if (ready) get<StepFile>(`/files/${shape.file}`).then(setContent, showError); }, [shape.file, ready]);
   const set: Set<StepShape> = (changes) => change({ shape: { ...shape, ...changes } });
   const directions = content?.bodies[shape.body]?.directions ?? [];
   const chosen = shape.wire_axis ? directions.findIndex((d) => String(d.wire_axis) === String(shape.wire_axis)) : 0;

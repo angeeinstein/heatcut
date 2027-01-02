@@ -25,6 +25,7 @@ from heatcut.slicer.models import (
     SliceRequest,
     SliceResult,
     StepFile,
+    StepLook,
 )
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,12 @@ def _start_worker() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     with contextlib.suppress(AttributeError, OSError):
         os.nice(10)
+
+
+def _look(path: Path) -> StepLook:
+    from heatcut.slicer.engine import look_at_step
+
+    return look_at_step(path)
 
 
 def _inspect(path: Path) -> StepFile:
@@ -114,6 +121,10 @@ class SlicerService:
             except Exception as error:
                 log.exception("the slicer failed")
                 raise JobError("The slicer could not work with this shape.") from error
+
+    async def look_at_step(self, file: str) -> StepLook:
+        """Raises `JobError` with a message for the user."""
+        return await self._run(_look, self._files / file)
 
     async def inspect_step(self, file: str) -> StepFile:
         """Raises `JobError` with a message for the user."""

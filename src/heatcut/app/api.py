@@ -315,6 +315,12 @@ def _routes(core: Core) -> APIRouter:
         core.delete_project(id)
         return Response(status_code=204)
 
+    @router.get("/projects/{id}/picture")
+    def project_picture(id: Id) -> dict[str, Any] | None:
+        """The last answer of `/job/preview` for this project as it is saved, if it was kept."""
+        picture = core.picture(id)
+        return _slice_message(picture.spec, picture.result) if picture else None
+
     @router.put("/materials", dependencies=[ADMIN])
     async def put_material(material: Material) -> Response:
         core.put_material(material)
@@ -377,9 +383,17 @@ def _routes(core: Core) -> APIRouter:
         return _slice_message(*core.started) if core.started else None
 
     @router.post("/job/preview")
-    async def preview(spec: CutRequest, request: Request) -> dict[str, Any]:
-        """Also answers if the job cannot be cut: the checks say why."""
-        return _slice_message(spec, await _while_wanted(request, core.slice(spec)))
+    async def preview(
+        spec: CutRequest, request: Request, project: Id | None = None
+    ) -> dict[str, Any]:
+        """Also answers if the job cannot be cut: the checks say why.
+
+        With `project`, the answer is kept to show it at once when the project is opened again.
+        """
+        result = await _while_wanted(request, core.slice(spec))
+        if project:
+            await asyncio.to_thread(core.keep_picture, project, spec, result)
+        return _slice_message(spec, result)
 
     @router.post("/job/arrange")
     async def arrange(asked: ArrangeRequest) -> dict[str, Any]:
@@ -410,14 +424,26 @@ def _routes(core: Core) -> APIRouter:
 
     @router.post("/files")
     async def add_file(request: Request) -> dict[str, Any]:
-        """Upload a STEP file as the body of the request."""
+        """Upload a STEP file as the body of the request.
+
+        The answer comes quickly and only says what the bodies look like. How they can be cut
+        takes longer, and is asked for with `GET /files/{file}`.
+        """
         name, content = await core.add_step_file(request.stream())
         return {"file": name, **content.model_dump()}
 
-    @router.get("/files/{file}")
-    async def inspect(file: str) -> dict[str, Any]:
+    def check_name(file: str) -> None:
         if not re.fullmatch(r"[A-Za-z0-9-]{1,64}\.step", file):
             raise JobError("This is not a file of HeatCut.")
+
+    @router.get("/files/{file}/look")
+    async def look(file: str) -> dict[str, Any]:
+        check_name(file)
+        return (await core.look(file)).model_dump()
+
+    @router.get("/files/{file}")
+    async def inspect(file: str) -> dict[str, Any]:
+        check_name(file)
         return {"file": file, **(await core.inspect(file)).model_dump()}
 
     @router.get("/usb/{stick}")

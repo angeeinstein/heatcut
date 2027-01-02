@@ -21,7 +21,7 @@ from heatcut.app.simulator import SimulatorProcess
 from heatcut.app.updates import Installed
 from heatcut.config import MachineConfig, load_machine_config
 from heatcut.edited import CutRequest
-from heatcut.jobs import naca4
+from heatcut.jobs import JobError, naca4
 from heatcut.slicer.service import NotNeeded
 
 JOB = {
@@ -317,9 +317,12 @@ def test_step_file_from_upload_to_cut(core: Core, client: TestClient, tmp_path: 
     wait(client, connected=True)
     content = step_parts.write(tmp_path / "wing.step", step_parts.tapered_wing()).read_bytes()
     uploaded = client.post("/api/files", content=content).json()
-    file, body = uploaded["file"], uploaded["bodies"][0]
+    file, look = uploaded["file"], uploaded["bodies"][0]
+    assert len(look["positions"]) % 3 == 0 and max(look["indices"]) < len(look["positions"]) / 3
+    assert client.get(f"/api/files/{file}/look").json() == {"bodies": [look]}
+    body = client.get(f"/api/files/{file}").json()["bodies"][0]
     assert body["directions"][0]["cuttable"]
-    assert client.get(f"/api/files/{file}").json()["bodies"][0]["name"] == body["name"]
+    assert body["mesh"] == look
     spec = {**JOB, "shape": {"kind": "step", "file": file}, "block": None}
     preview = client.post("/api/job/preview", json=spec).json()
     assert preview["spec"]["block"]["width"] == pytest.approx(600)
@@ -354,6 +357,40 @@ def test_file_goes_with_its_last_project(client: TestClient, tmp_path: Path) -> 
     assert (tmp_path / "data" / "step" / file).exists()
     client.delete("/api/projects/b")
     assert not (tmp_path / "data" / "step" / file).exists()
+
+
+def test_project_is_shown_at_once_when_it_is_opened_again(
+    client: TestClient, tmp_path: Path
+) -> None:
+    kept = tmp_path / "data" / "pictures"
+    picture = "/api/projects/p/picture"
+    client.post("/api/job/preview?project=p", json=JOB)
+    assert not kept.exists()  # no such project
+    client.put("/api/projects", json={"id": "p", "spec": JOB})
+    assert client.get(picture).json() is None
+    shown = client.post("/api/job/preview?project=p", json=JOB).json()
+    assert client.get(picture).json() == shown
+    # A picture of something else would be wrong.
+    client.put("/api/projects", json={"id": "p", "spec": {**JOB, "cutting": HOT}})
+    assert client.get(picture).json() is None
+    client.put("/api/projects", json={"id": "p", "spec": JOB})
+    (kept / "p.json").write_text('{"spec": {}}')
+    assert client.get(picture).json() is None
+    client.delete("/api/projects/p")
+    assert not list(kept.iterdir())
+
+
+def test_useless_step_file_is_not_kept(
+    core: Core, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(file: str) -> None:
+        raise JobError("No use.")
+
+    content = step_parts.write(tmp_path / "box.step", step_parts.box()).read_bytes()
+    file = client.post("/api/files", content=content).json()["file"]
+    monkeypatch.setattr(core._slicer, "inspect_step", fail)
+    assert client.get(f"/api/files/{file}").status_code == 422
+    assert not list((tmp_path / "data" / "step").iterdir())
 
 
 def test_airfoil_file_and_kerf_estimate(client: TestClient) -> None:

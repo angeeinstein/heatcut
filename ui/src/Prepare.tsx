@@ -3,7 +3,7 @@ import {
   mdiAlertOutline, mdiAirplane, mdiFormatText, mdiCheckCircleOutline, mdiCubeOutline, mdiCubeScan, mdiInformationOutline, mdiPencil, mdiShapeOutline,
   mdiShieldCheckOutline, mdiVectorPolyline,
 } from '@mdi/js';
-import type { BlockPart, FoamTest, Job, JobSpec, Library, Placement, Position, Project, Shape } from './api';
+import type { BlockPart, FoamTest, Job, JobSpec, Library, Mesh, Placement, Position, Project, Shape } from './api';
 import { AXES, get, partsOf, post, put } from './api';
 import { CutDialog, reasonNotReady } from './CutDialog';
 import { FoamTestEditor } from './FoamTest';
@@ -31,10 +31,12 @@ const LAST = 'heatcut.project';
 export function Prepare({ id }: { id: string }) {
   const projects = useStore((s) => s.library?.projects);
   const waited = useStore((s) => s.waited);
-  const wanted = id || localStorage.getItem(LAST);
+  const wanted = (id !== 'opening' && id) || localStorage.getItem(LAST);
   const project = projects?.find((p) => p.id === wanted);
   useEffect(() => { if (project) localStorage.setItem(LAST, project.id); }, [project]);
+  const incoming = useStore((s) => s.incoming);
   if (!projects) return null;
+  if (incoming && (incoming.project ? id === incoming.project && !project : id === 'opening')) return <Opening />;
   if (project?.spec.shape.kind === 'foam_test') return <FoamTestEditor key={project.id} project={project} test={project.spec.shape} />;
   if (project) return <Editor key={`${project.id} ${waited}`} project={project} />;
   return (
@@ -43,6 +45,31 @@ export function Prepare({ id }: { id: string }) {
       <p className="pad mut">Open a project, or one or more STEP files and drawings{TOUCHSCREEN ? '' : ', which you can also drop here'}. Several files are put into one block. Or start with a wing, a text or a simple shape.</p>
     </section>
   );
+}
+
+/** Until a new project is there. Looks like the project, so that only what is missing appears later. */
+function Opening() {
+  const name = useStore((s) => s.incoming?.name);
+  const model = useStore((s) => s.incoming?.model ?? null);
+  const opening = useStore((s) => s.opening);
+  return (
+    <div className="prep">
+      <section className="panel" aria-label="Project"><header className="ph" style={{ paddingRight: 12 }}><Icon path={mdiVectorPolyline} /><h2>{name}</h2></header></section>
+      <section className="panel" aria-label="Preview">
+        <header className="ph"><Icon path={mdiCubeScan} /><h2>Preview</h2></header>
+        <div className="stage">
+          <MachineView className="tall" focus solid job={null} model={model} hot instant position={null} done={0} />
+          <Waiting text={opening || 'Opening the project…'} empty={!model} />
+        </div>
+        <div className="row pad bt cutbar" />
+      </section>
+    </div>
+  );
+}
+
+/** What the preview waits for: large while there is nothing to see, otherwise in a corner. */
+function Waiting({ text, empty }: { text: string; empty: boolean }) {
+  return <div className={empty ? 'wait' : 'wait small'} role="status"><i /><span>{text}</span></div>;
 }
 
 export type View = 'shape' | 'layout' | 'entry' | 'cut' | 'code';
@@ -55,6 +82,10 @@ function Editor({ project }: { project: Project }) {
   const [active, setActive] = useState(0); // the part whose shape is shown
   const [working, setWorking] = useState(false); // parts are being arranged
   const [job, setJob] = useState<Job | null>(null); // the last one that could be sliced
+  const [model, setModel] = useState<Mesh[] | null>(() => {
+    const { incoming } = useStore.getState();
+    return incoming?.project === project.id ? incoming.model : null;
+  }); // the file as it is, until there is a `job`
   const [checked, setChecked] = useState<JobSpec | null>(null); // what `job` was made from
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>('shape');
@@ -65,13 +96,30 @@ function Editor({ project }: { project: Project }) {
   const revision = useStore((s) => s.info); // limits may have changed
   const material = materials.find((m) => m.id === materialId);
 
+  // Show what was worked out last time, or at least the file, until the cut is worked out again.
+  useEffect(() => {
+    let current = true;
+    const { shape, others } = project.spec;
+    get<Job | null>(`/projects/${project.id}/picture`).then(async (picture) => {
+      if (!current) return;
+      if (picture) setJob((newer) => newer ?? picture);
+      else if (!model && shape.kind === 'step' && !others?.length) {
+        const { bodies } = await get<{ bodies: Mesh[] }>(`/files/${shape.file}/look`);
+        if (current) setModel(bodies.slice(shape.body, shape.body + 1));
+      }
+    }).catch(() => undefined); // working out the cut tells what is wrong
+    return () => { current = false; };
+    // Only when the project is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Slice after every change, and save it unless the values make no sense.
   useEffect(() => {
     let current = true;
     const old = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const preview = await post<Job>('/job/preview', spec, old.signal);
+        const preview = await post<Job>(`/job/preview?project=${project.id}`, spec, old.signal);
         if (!current) return;
         setJob(preview);
         setChecked(spec);
@@ -227,7 +275,7 @@ function Editor({ project }: { project: Project }) {
             <h2>{parts.length > 1 ? `Part ${active + 1}` : 'Shape'}</h2>
           </header>
           <div className="pad stack">
-            {shape.kind === 'step' ? <StepFields key={`${active} ${shape.file}`} shape={shape} source={part.name} change={changePart} /> : (
+            {shape.kind === 'step' ? <StepFields key={`${active} ${shape.file}`} shape={shape} source={part.name} change={changePart} ready={checked !== null || error !== null} /> : (
               <>
                 <label className="fd">
                   <span>Shape</span>
@@ -273,7 +321,7 @@ function Editor({ project }: { project: Project }) {
         </section>
         {spec.cut !== 'ends' && <EntryPanel show={view === 'entry'} spec={spec} job={job} picked={picked} onPick={(way) => { setPicked(way); setView('entry'); }} onChange={change} />}
       </fieldset>
-      <Preview spec={spec} job={job} project={project.id} error={error} busy={checked !== spec} onCut={() => setAsking(true)} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)} />
+      <Preview spec={spec} job={job} model={model} arranging={working} project={project.id} error={error} busy={checked !== spec} onCut={() => setAsking(true)} view={view} setView={setView} picked={picked} onPick={setPicked} onChange={change} onEdit={() => (edited ? edit() : setQuestion('edit'))} active={active} onActive={setActive} onMove={(index, to) => changePlacement(to, index)} />
       <div className="stack">
         {single && stepsOf(job?.panels ?? []).length > 1 && <fieldset disabled={edited}><BlocksPanel project={project} spec={spec} job={job} onPick={pickCut} /></fieldset>}
         <section className="panel" aria-label="Cutting">
@@ -464,7 +512,7 @@ function useAlerts(project: string, spec: JobSpec, job: Job | null, view: View, 
   return { alerts, warned: open.some(({ level }) => level === 'warning') || !!spec.gcode };
 }
 
-export function Preview(props: { spec: JobSpec; job: Job | null; project: string; error: string | null; busy: boolean; onCut: () => void; view: View; setView: (view: View) => void; views?: View[]; onEdit?: () => void; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
+export function Preview(props: { spec: JobSpec; job: Job | null; model?: Mesh[] | null; arranging?: boolean; project: string; error: string | null; busy: boolean; onCut: () => void; view: View; setView: (view: View) => void; views?: View[]; onEdit?: () => void; active?: number; onActive?: (part: number) => void; onMove?: (part: number, to: Partial<Placement>) => void } & Partial<Omit<EntryProps, 'spec' | 'job'>>) {
   const { job, view, setView, spec, error, busy } = props;
   const views = (props.views ?? ['shape', 'layout', 'entry', 'cut', 'code']).filter((name) => spec.cut !== 'ends' || (name !== 'entry' && name !== 'layout'));
   const { alerts, warned } = useAlerts(props.project, spec, job, view, views);
@@ -505,6 +553,9 @@ export function Preview(props: { spec: JobSpec; job: Job | null; project: string
     return Math.hypot(on(b, 'x') - on(a, 'x'), on(b, 'z') - on(a, 'z')) / (job.times[at.index + 1]! - job.times[at.index]!);
   };
 
+  const opening = useStore((s) => s.opening);
+  const waiting = opening || (props.arranging ? 'Arranging the parts…' : busy && !error ? 'Working out the cut…' : '');
+
   const simulate = () => { setTime(0); setPlaying(true); setView('cut'); };
   const open = (tab: View) => {
     if (tab === 'cut' && view !== 'cut' && time === 0) simulate();
@@ -529,10 +580,11 @@ export function Preview(props: { spec: JobSpec; job: Job | null; project: string
         : view === 'layout' ? <LayoutView spec={props.spec} job={job} active={props.active ?? 0} onActive={props.onActive ?? ignore} onMove={props.onMove ?? ignore} />
         : view === 'entry' ? <EntryView spec={props.spec} job={job} picked={props.picked ?? null} onPick={props.onPick ?? ignore} onChange={props.onChange ?? ignore} /> : (
         <MachineView
-          className={view === 'cut' ? 'tall less' : 'tall'} focus solid={view === 'shape'} job={job} hot instant
+          className={view === 'cut' ? 'tall less' : 'tall'} focus solid={view === 'shape'} job={job} model={props.model} hot instant
           position={view === 'cut' ? at?.position ?? null : null} done={view === 'cut' ? time : 0}
         />
       )}
+      {waiting && <Waiting text={waiting} empty={!job && !(props.model && (view === 'shape' || view === 'cut'))} />}
       </div>
       {view === 'cut' && job && at && (
         <div className="pad bt">

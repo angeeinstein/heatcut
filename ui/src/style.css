@@ -54,6 +54,13 @@ body{background:var(--bg)}
 @media(prefers-reduced-motion:reduce){.seg button.alert::after{animation:none}}
 .seg.look{position:absolute;top:8px;left:8px;z-index:1;width:190px}
 .stage{position:relative}
+.wait{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px;font-size:18px;text-align:center;pointer-events:none;animation:appear .2s .1s both}
+.wait i{width:52px;height:52px;flex:none;border:5px solid var(--l);border-top-color:var(--ac);border-radius:50%;animation:spin .9s linear infinite}
+.wait.small{inset:auto auto 18px 50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);flex-direction:row;gap:14px;padding:12px 22px 12px 14px;border-radius:4px;border-left:4px solid var(--ac);background:var(--b);box-shadow:0 2px 14px rgba(0,0,0,.5);font-size:16px;text-align:left;animation-delay:.4s}
+.wait.small i{width:28px;height:28px;border-width:4px}
+@keyframes spin{to{transform:rotate(1turn)}}
+@keyframes appear{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){.wait i{animation-duration:4s}}
 .view3d.end.parts{padding-top:44px}
 .seg .ax{flex:none;width:62px;display:grid;place-items:center;background:var(--b);border-left:1px solid var(--l);font-weight:500;font-size:13px}
 .tabs{display:flex;border-bottom:1px solid var(--l)}

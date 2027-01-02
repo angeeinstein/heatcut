@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { NoPin } from './admin';
-import type { Axis, Foam, Job, Jog, Library, MachineInfo, PowerStatus, StateMessage, UpdateStatus } from './api';
+import type { Axis, Foam, Job, Jog, Library, MachineInfo, Mesh, PowerStatus, StateMessage, UpdateStatus } from './api';
 import { get as fetchJson, post } from './api';
 
 export type Theme = 'dark' | 'light';
 export interface ConsoleLine { id: number; time: number; kind: 'sent' | 'answer' | 'error'; text: string; good?: boolean }
+
+/** `model` is there as soon as the file was read, long before the cut is worked out. */
+export interface Incoming { name: string; model: Mesh[] | null; project: string | null }
 
 interface Store {
   online: boolean; // connected to HeatCut itself, not to the machine
@@ -15,6 +18,7 @@ interface Store {
   library: Library | null;
   job: Job | null; // the last started cut
   opening: string; // what is happening to the files that were opened last, empty when they are done
+  incoming: Incoming | null; // what is being opened as a new project, or was opened last
   adding: { locked: boolean; add: (files: File[]) => void } | null; // the project that is open in Prepare
   asking: File[] | null; // the user has to say where these shall go
   problems: { name: string; text: string }[]; // files that could not be used, or not all of them
@@ -45,6 +49,7 @@ export const useStore = create<Store>(() => ({
   library: null,
   job: null,
   opening: '',
+  incoming: null,
   adding: null,
   asking: null,
   problems: [],

@@ -11,7 +11,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterable, Mapping
 from pathlib import Path
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from heatcut.app.controller import ActiveJob, MachineController, Result
 from heatcut.app.library import CutRecord, LibraryStore, Material, Project, new_id
@@ -27,7 +27,7 @@ from heatcut.edited import CutRequest, edited_job, with_program
 from heatcut.foam import Setting, lag_from_drag, model_of, neighbours
 from heatcut.jobs import Job, JobError, max_wire_power
 from heatcut.slicer import FoamTest, SliceResult, SlicerService, StepFile, to_job
-from heatcut.slicer.models import Arranged, ArrangeRequest, Drawing
+from heatcut.slicer.models import Arranged, ArrangeRequest, Drawing, StepLook
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +44,15 @@ def machine_values_path(data_folder: Path) -> Path:
 
 class MachineValueError(ValueError):
     """The values do not fit together. The message is written for the user."""
+
+
+class Picture(BaseModel):
+    """What was worked out last for a project. Shown until it has been worked out again."""
+
+    model_config = ConfigDict(frozen=True)
+
+    spec: CutRequest
+    result: SliceResult
 
 
 class _Slicing:
@@ -72,6 +81,7 @@ class Core:
         self.library = LibraryStore(data_folder, changed=self._changed)
         self._complete_materials()
         self._files = data_folder / "step"
+        self._pictures = data_folder / "pictures"
         self._slicer = SlicerService(self._files)
         self._results: OrderedDict[str, SliceResult] = OrderedDict()
         self._slicing: dict[str, _Slicing] = {}
@@ -218,13 +228,13 @@ class Core:
             self.started = before
             raise
 
-    async def add_step_file(self, content: AsyncIterable[bytes]) -> tuple[str, StepFile]:
+    async def add_step_file(self, content: AsyncIterable[bytes]) -> tuple[str, StepLook]:
         """Keep an uploaded file if the slicer can read it. Returns its new name."""
         name = f"{new_id()}.step"
         path = self._files / name
         try:
             await self._receive(content, path, MAX_FILE_BYTES)
-            return name, await self.inspect(name)
+            return name, await self._slicer.look_at_step(name)
         except BaseException:
             path.unlink(missing_ok=True)
             raise
@@ -251,11 +261,24 @@ class Core:
                     raise JobError(f"The file is larger than {most // 10**6} MB.")
                 file.write(part)
 
+    async def look(self, file: str) -> StepLook:
+        self._require(file)
+        return await self._slicer.look_at_step(file)
+
+    def _require(self, file: str) -> None:
+        if not (self._files / file).is_file():
+            raise JobError("The STEP file of this project is missing. Open it again.")
+
     async def inspect(self, file: str) -> StepFile:
         if file not in self._inspected:
-            if not (self._files / file).is_file():
-                raise JobError("The STEP file of this project is missing. Open it again.")
-            self._inspected[file] = await self._slicer.inspect_step(file)
+            self._require(file)
+            try:
+                self._inspected[file] = await self._slicer.inspect_step(file)
+            except JobError:
+                # An upload that turned out to be useless.
+                if not self.library.uses_file(file):
+                    (self._files / file).unlink(missing_ok=True)
+                raise
             if len(self._inspected) > _KEPT_RESULTS:
                 self._inspected.popitem(last=False)
         return self._inspected[file]
@@ -269,6 +292,37 @@ class Core:
         before = self._project(id)
         self.library.delete_project(id)
         self._forget_files(before)
+        with contextlib.suppress(OSError):
+            self._picture_path(id).unlink()
+
+    def _picture_path(self, id: str) -> Path:
+        return self._pictures / f"{id}.json"
+
+    def keep_picture(self, id: str, spec: CutRequest, result: SliceResult) -> None:
+        """So that the project can be shown at once when it is opened the next time."""
+        if self._project(id) is None:
+            return
+        path = self._picture_path(id)
+        temporary = path.with_suffix(f".{new_id()}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(Picture(spec=spec, result=result).model_dump_json())
+            os.replace(temporary, path)
+        except OSError as error:
+            log.warning("cannot keep the picture of a project: %s", error)
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+
+    def picture(self, id: str) -> Picture | None:
+        """Only to look at: another version of HeatCut or other machine values may have made it."""
+        project = self._project(id)
+        if project is None:
+            return None
+        try:
+            picture = Picture.model_validate_json(self._picture_path(id).read_bytes())
+        except (OSError, ValidationError):
+            return None  # there is none yet, or it is from a version with other contents
+        return picture if picture.spec == project.spec else None
 
     def _project(self, id: str) -> Project | None:
         return next((p for p in self.library.library.projects if p.id == id), None)

@@ -5,7 +5,7 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { mdiArrowExpandAll, mdiCubeOutline, mdiVectorCurve } from '@mdi/js';
-import type { Block, Foam, Job, MachineInfo, Point, Position, Ring } from './api';
+import type { Block, Foam, Job, MachineInfo, Mesh, Point, Position, Ring } from './api';
 import { AXES } from './api';
 import { Icon } from './parts';
 import { useStore } from './store';
@@ -269,13 +269,18 @@ class Scene {
   }
 
   /** `solid` shows the part by itself; otherwise also the cut and how the wire enters the block. */
-  setJob(job: Job | null, solid: boolean, focus: boolean, foam: boolean): void {
+  setJob(job: Job | null, solid: boolean, focus: boolean, foam: boolean, model: Mesh[] | null): void {
     if (this.jobGroup) {
       this.machine.remove(this.jobGroup);
       dispose(this.jobGroup);
       this.jobGroup = this.path = null;
     }
     this.block = job?.block ?? null;
+    if (!job && model?.length) {
+      this.jobGroup = this.asInFile(model);
+      this.machine.add(this.jobGroup);
+      if (focus && this.block) this.focusOn(this.block);
+    }
     if (job) {
       const { block } = job;
       const span = this.info.params['wire.span']!.value;
@@ -334,6 +339,22 @@ class Scene {
       if (focus) this.focusOn(block);
     }
     this.dirty = true;
+  }
+
+  /** The bodies of a file on the middle of the table, where a block will probably be. Sets `block` to their size. */
+  private asInFile(model: Mesh[]): THREE.Group {
+    const group = new THREE.Group();
+    for (const { positions, indices } of model) {
+      const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)).setIndex(indices);
+      geometry.computeVertexNormals();
+      group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: css('--fm'), side: THREE.DoubleSide, roughness: 0.75 })));
+    }
+    const box = new THREE.Box3().setFromObject(group);
+    const size = box.getSize(new THREE.Vector3());
+    const x = 300; // as for new projects
+    group.position.set(x - box.min.x, (this.info.params['wire.span']!.value - size.y) / 2 - box.min.y, -box.min.z);
+    this.block = { x, length: size.x, width: size.y, height: size.z };
+    return group;
   }
 
   private focused = '';
@@ -453,6 +474,7 @@ class Scene {
 
 export function MachineView(props: {
   position: Position | null; hot: boolean; job: Job | null;
+  model?: Mesh[] | null; // bodies of a file, shown while there is no job
   done: number; // seconds of the cut that are done
   className?: string;
   solid?: boolean;
@@ -461,7 +483,7 @@ export function MachineView(props: {
   foam?: Foam | null; // what is really on the table, shown instead of the plan
   lifted?: boolean; // hold the finished parts above the block
 }) {
-  const { position, hot, job, done, solid = false, focus = false, instant = false, foam = null, lifted = false } = props;
+  const { position, hot, job, done, solid = false, focus = false, instant = false, foam = null, lifted = false, model = null } = props;
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene | null>(null);
   const [missing, setMissing] = useState(false);
@@ -485,7 +507,7 @@ export function MachineView(props: {
   }, [info, theme]);
 
   useEffect(() => scene.current?.setMachine(position, hot, instant), [position, hot, instant, info, theme]);
-  useEffect(() => scene.current?.setJob(job, solid, focus, !!foam), [job, solid, focus, !!foam, info, theme]);
+  useEffect(() => scene.current?.setJob(job, solid, focus, !!foam, model), [job, solid, focus, !!foam, model, info, theme]);
   useEffect(() => scene.current?.setFoam(foam, job, lifted), [foam, job, lifted, info, theme]);
   useEffect(() => scene.current?.setDone(done), [done, job, solid, !!foam, info, theme]);
 
@@ -498,7 +520,7 @@ export function MachineView(props: {
       {missing && <p className="mut pad" style={{ position: 'relative', maxWidth: 'calc(100% - 150px)' }}>This device cannot show the 3D view. Everything else works.</p>}
       <div className="looks" role="group" aria-label="View from">
         {looks.map(([look, icon, name]) => (
-          <button className="ib" key={look} title={name} aria-label={name} disabled={missing || (look !== 'machine' && !job && !foam)} onClick={() => scene.current?.look(look)}><Icon path={icon} /></button>
+          <button className="ib" key={look} title={name} aria-label={name} disabled={missing || (look !== 'machine' && !job && !foam && !model)} onClick={() => scene.current?.look(look)}><Icon path={icon} /></button>
         ))}
       </div>
     </div>

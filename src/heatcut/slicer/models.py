@@ -420,6 +420,12 @@ class Mesh(_Model):
     indices: tuple[int, ...]
 
 
+class StepLook(_Model):
+    """What a file looks like, before it is known how it can be cut."""
+
+    bodies: tuple[Mesh, ...]
+
+
 class Body(_Model):
     name: str
     size: Vector

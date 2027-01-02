@@ -102,7 +102,7 @@ export function PartsPanel({ spec, source, waiting, active, busy, onActive, onWo
         </div>
       )}
       <div className="pad bt stack" style={{ gap: 12 }}>
-        <button className="btn add" disabled={busy || !!opening} onClick={() => setAdding(true)}><Icon path={mdiPlus} />{opening || 'Add parts'}</button>
+        <button className="btn add" disabled={busy || !!opening} onClick={() => setAdding(true)}><Icon path={mdiPlus} />{opening ? 'Opening…' : 'Add parts'}</button>
         <div className="g2">
           <button className="btn" disabled={busy} onClick={() => add(copy())}><Icon path={mdiContentCopy} />Copy</button>
           <button className="btn" title="Add a mirrored copy, for example the other half of a wing" disabled={busy} onClick={() => add(mirrored())}><Icon path={mdiFlipHorizontal} />Mirror</button>

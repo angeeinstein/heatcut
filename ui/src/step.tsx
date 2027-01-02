@@ -1,8 +1,8 @@
 // Opening STEP files and drawings.
 import { useEffect, useState } from 'react';
 import { mdiFileUploadOutline, mdiPlus } from '@mdi/js';
-import type { Block, BlockPart, FoamSize, Job, JobSpec, StepFile, StepShape } from './api';
-import { CORNER_BOW, LESS_IF_THIN, newId, post, put } from './api';
+import type { Block, BlockPart, FoamSize, Job, JobSpec, Mesh, StepFile, StepShape } from './api';
+import { CORNER_BOW, LESS_IF_THIN, get, newId, post, put } from './api';
 import { pickFiles } from './files';
 import { Dialog, Icon, sketch } from './parts';
 import { arrange, readDrawing } from './BlockParts';
@@ -22,11 +22,18 @@ export const roomy = (smallest: Block, x: number, foam?: FoamSize | null): Block
 /** Plenty of foam, to find out how much a flat shape needs. The width is a usual thickness for letters. */
 export const FLAT_ROOM: Block = { x: 300, length: 1500, height: 400, width: 100 };
 
+/** Shows the file in Prepare while the rest is worked out, if it becomes a project of its own. */
+const showIncoming = (model: Mesh[]) => useStore.setState(({ incoming }) => (incoming && !incoming.project ? { incoming: { ...incoming, model } } : {}));
+
 /** Uploads a STEP file and chooses the first body that can be cut. */
 async function uploadStep(file: File): Promise<{ shape: StepShape; size: [number, number, number]; problem: string; pieces: number }> {
-  const content = await post<StepFile>('/files', file);
+  const { file: name, bodies } = await post<{ file: string; bodies: Mesh[] }>('/files', file);
+  showIncoming(bodies);
+  useStore.setState(({ opening }) => ({ opening: opening.replace('Reading', 'Checking') }));
+  const content = await get<StepFile>(`/files/${name}`);
   const body = Math.max(0, content.bodies.findIndex((b) => b.directions.some((d) => d.cuttable)));
   const [best] = content.bodies[body]!.directions;
+  showIncoming([content.bodies[body]!.mesh]);
   return {
     shape: { kind: 'step', file: content.file, body, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
     size: best?.size ?? content.bodies[body]!.size,
@@ -34,6 +41,9 @@ async function uploadStep(file: File): Promise<{ shape: StepShape; size: [number
     problem: best?.cuttable ? '' : `A straight wire cannot cut this part. ${best?.reason ?? ''}`.trim(),
   };
 }
+
+/** The page that is shown until the new project is there. */
+const OPENING = 'prepare/opening';
 
 export const ENDINGS = '.step,.stp,.dxf,.svg';
 const AT_CENTRE = { x: 0, z: 0 };
@@ -103,7 +113,7 @@ async function whileOpening(work: () => Promise<void>): Promise<void> {
 export const readParts = (files: File[], use: (parts: BlockPart[]) => Promise<void>) => whileOpening(async () => {
   const parts = (await readFiles(files)).map((read) => read.part);
   if (!parts.length) return;
-  useStore.setState({ opening: 'Arranging…' });
+  useStore.setState({ opening: 'Arranging the parts…' });
   await use(parts);
 });
 
@@ -121,14 +131,18 @@ async function createWith(parts: BlockPart[], room: (base: Omit<JobSpec, 'block'
     const { block, job } = await room(base);
     await put('/projects', { ...project, spec: { ...base, block }, source: name, sketch: job ? sketch(job) : [] });
   } else {
-    useStore.setState({ opening: 'Arranging…' });
+    useStore.setState({ opening: 'Arranging the parts…' });
     // Flat shapes have no width of their own, so the block needs one if there is nothing else.
     const flat = parts.every((part) => part.shape.kind !== 'step' && part.shape.kind !== 'wing_panel');
     const { spec, source, waiting } = await arrange({ ...base, block: flat ? FLAT_ROOM : null }, parts, { leave_out: true });
     const job = await post<Job>('/job/preview', spec).catch(() => null);
     await put('/projects', { ...project, spec, source, waiting, sketch: job ? sketch(job) : [] });
   }
-  go(`prepare/${project.id}`);
+  const { incoming } = useStore.getState();
+  if (incoming && !incoming.project) useStore.setState({ incoming: { ...incoming, project: project.id } });
+  // The page that waited for this project must not stay in the history.
+  if (useStore.getState().page === OPENING) location.replace(`#/prepare/${project.id}`);
+  else go(`prepare/${project.id}`);
 }
 
 /** The block for a single part. Without `size` the shape must have a width of its own. */
@@ -142,9 +156,23 @@ const roomFor = (size?: Read['size']) => async (base: Omit<JobSpec, 'block'>) =>
 
 /** Makes a project of STEP files and drawings and opens it. Several files share one block. */
 const openAsProject = (files: File[]) => whileOpening(async () => {
-  // A single part that cannot be cut is opened too, because Prepare has settings that may help.
-  const read = await readFiles(files, files.length === 1);
-  if (read.length) await createWith(read.map((r) => r.part), roomFor(read[0]!.size));
+  const incoming = { name: files.length > 1 ? `${files.length} files` : files[0]!.name, model: null, project: null };
+  useStore.setState({ incoming });
+  go(OPENING);
+  try {
+    // A single part that cannot be cut is opened too, because Prepare has settings that may help.
+    const read = await readFiles(files, files.length === 1);
+    if (!read.length) return;
+    if (read.length > 1) useStore.setState({ incoming }); // the parts are not where they will be in the block
+    useStore.setState({ opening: 'Working out the cut…' });
+    await createWith(read.map((r) => r.part), roomFor(read[0]!.size));
+  } finally {
+    if (!useStore.getState().incoming?.project) {
+      // Nothing was opened, so back to where the user was.
+      useStore.setState({ incoming: null });
+      if (useStore.getState().page === OPENING) history.back();
+    }
+  }
 });
 
 /** For parts that are already in another project. */
@@ -171,7 +199,7 @@ export function OpenButton({ className = 'btn pri' }: { className?: string }) {
   const opening = useStore((s) => s.opening);
   return (
     <button className={className} disabled={!!opening} title="Open one or more STEP files or drawings" onClick={() => pickFiles(ENDINGS, openFiles)}>
-      <Icon path={mdiFileUploadOutline} />{opening || 'Open file'}
+      <Icon path={mdiFileUploadOutline} />{opening ? 'Opening…' : 'Open file'}
     </button>
   );
 }

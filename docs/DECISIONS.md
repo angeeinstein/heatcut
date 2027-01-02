@@ -474,3 +474,18 @@ connection, at normal speed as well.
   outlines simplified to 0.01 mm.
 - Cut slots are taken out of the foam 50 at a time. One by one, they slowed the simulated machine down
   when its time runs faster.
+
+## 2027-01-02: Something to see while a file is opened
+
+Owner's report: after opening a project the preview stays empty for seconds, and looks broken.
+
+- Nearly all of that time goes into the fine mesh and the search for cutting directions. Reading the
+  file and a coarse mesh take a fraction of it. So `POST /files` now answers with the coarse bodies,
+  and `GET /files/{file}` is asked afterwards how they can be cut.
+- Prepare opens as soon as a file was chosen, and shows the bodies as they lie in the file. They may
+  turn once the best direction is known.
+- The last answer of the slicer is kept for each project (`pictures/` in the data directory), because
+  the memory of the slicer is empty after every restart. It is only shown, never cut: the cut is
+  worked out again before it can be started. It is used only if it belongs to exactly the saved project.
+- The preview says what it waits for, large while there is nothing to see. Short waits after a change
+  of a value show nothing, so that the preview does not flicker.
