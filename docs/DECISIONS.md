@@ -505,3 +505,19 @@ knows what to do.
 - A project opens at the last step once that was reached (`Project.unfinished`), on every device.
   Before, it continues where it was left, or at Foam after the page was loaded again.
 - Slanted ends have no step Entry, because nothing can be chosen there. The test cut keeps its tabs.
+
+## 2027-01-02: STOP over dialogs, undo, and other findings of a usability review
+
+- An open dialog makes the rest of the page inert, so STOP in the top bar could not be clicked. Every
+  dialog now has its own STOP at the same place, and dialogs stay below the top bar. A new dialog must
+  use `Dialog`, or hold a `StopButton` like the G-code editor.
+- Undo and redo in Prepare work on whole states of the project in the browser (`ui/src/undo.ts`),
+  because every change already goes through a few values there. Typing into one field is one step.
+  They are kept until the page is loaded again, unless another device changed the project.
+- A STEP file with several bodies asks which ones to cut. All that a straight wire can cut are ticked.
+  Each becomes a part of its own in the same block.
+- The history opens the project of a cut. If that was changed or deleted since, it offers a new project
+  as it was cut, because every cut keeps everything it was made from.
+- Changed machine values are not lost silently: leaving their page asks first.
+- An empty number field is marked, and nothing is sent to the slicer until it is filled. Fields that may
+  stay empty need `optional`.

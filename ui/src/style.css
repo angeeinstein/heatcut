@@ -68,6 +68,7 @@ body{background:var(--bg)}
 .tabs button[aria-pressed=true]{color:var(--act);border-bottom-color:var(--ac)}
 .fd{position:relative;display:flex;align-items:center;border:1px solid var(--l2);border-radius:4px;height:40px;min-width:0;margin-top:6px}
 .fd:focus-within{border-color:var(--ac)}
+.fd:has([aria-invalid=true]){border-color:var(--er);box-shadow:inset 0 0 0 1px var(--er)}
 .fd>span{position:absolute;top:-8px;left:8px;padding:0 4px;background:var(--p);font-size:11px;line-height:15px;color:var(--m)}
 .fd>em{position:absolute;top:-8px;right:8px;padding:0 4px;background:var(--p);font-size:11px;line-height:15px;color:var(--m);font-style:normal;font-variant-numeric:tabular-nums}
 .fd input,.fd select{flex:1;min-width:0;width:100%;height:100%;border:0;background:none;padding:0 10px;outline:0}
@@ -147,7 +148,9 @@ input[type=checkbox]{width:22px;height:22px}}
 .main{padding:8px}
 .toast{bottom:64px}}
 
-.dialog{border:0;padding:0;color:var(--t);width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);background:var(--p)}
+/* Dialogs stay below the top bar, so that STOP has its place above them. */
+.dialog{border:0;padding:0;color:var(--t);width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 72px);background:var(--p);inset:48px 0 0}
+.dialog>.stopb{position:fixed;top:0;right:0;height:48px!important}
 .dialog::backdrop{background:rgba(0,0,0,.6)}
 .banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:8px 8px 8px 14px;min-height:50px;background:var(--p);border-left:4px solid var(--hot);border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.35)}
 .banner.crit{border-color:var(--er)}
@@ -209,10 +212,10 @@ fieldset.pad{padding:12px}
 fieldset:disabled{opacity:.55}
 .cm-editor{height:100%;font-size:13px}
 .cm-editor.cm-focused{outline:0!important}
-.dialog.full{width:calc(100vw - 32px);height:calc(100dvh - 32px);max-width:none;max-height:none}
+.dialog.full{width:calc(100vw - 32px);height:calc(100dvh - 72px);max-width:none;max-height:none}
 .dialog.full[open]{display:flex;flex-direction:column}
 .dialog.full .text{flex:1;min-height:0}
-@media(max-width:600px){.dialog.full{width:100vw;height:100dvh;margin:0;border-radius:0}}
+@media(max-width:600px){.dialog.full{width:100vw;height:calc(100dvh - 48px);margin:0;border-radius:0}}
 .hc .fd select:disabled{opacity:1}
 .log{margin:0;padding:10px 16px;height:320px;overflow:auto;border-top:1px solid var(--l);background:var(--bg);font-family:"Roboto Mono",monospace;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .hc progress{display:block;width:100%;height:6px;accent-color:var(--ac)}
@@ -234,7 +237,7 @@ fieldset:disabled{opacity:.55}
 .dialog.sheet{width:min(820px,calc(100vw - 24px))}
 @media print{body:has(.sheet[open]) .hc{visibility:hidden;height:0;overflow:hidden}
 .dialog.sheet{visibility:visible;position:absolute;inset:0;margin:0;width:100%;max-width:none;max-height:none;box-shadow:none;background:#fff;color:#000;--p:#fff;--h:#fff;--t:#000;--m:#444;--l:#bbb;--fm:#d5dce0}
-.dialog.sheet .noprint,.dialog.sheet .ph .ib{display:none}}
+.dialog.sheet .noprint,.dialog.sheet>.stopb,.dialog.sheet .ph .ib{display:none}}
 .files{max-height:min(420px,50dvh);overflow:auto;border-bottom:1px solid var(--l)}
 .files .li{min-height:56px}
 .files .li:disabled{cursor:progress}
@@ -248,8 +251,8 @@ fieldset:disabled{opacity:.55}
 .keyboard .space{flex-grow:6}
 .keyboard.numbers>div{width:min(420px,calc(100vw - 16px))}
 .typing .hc{height:calc(100dvh - var(--kb))}
-.typing .dialog{max-height:calc(100dvh - var(--kb) - 16px);margin-top:8px}
-.typing .dialog.full{height:calc(100dvh - var(--kb) - 16px)}
+.typing .dialog{max-height:calc(100dvh - var(--kb) - 64px);margin-top:8px}
+.typing .dialog.full{height:calc(100dvh - var(--kb) - 64px)}
 .hc .stopb{height:auto}
 /* As for (pointer: coarse), which a touchscreen that also looks like a mouse does not match. */
 .touch .btn,.touch .seg button{height:42px}
@@ -307,3 +310,12 @@ fieldset:disabled{opacity:.55}
 .gc{padding:0 10px}
 .cutb{padding:0 14px}
 .hc:has(.wiz)~.toast,.hc:has(.wiz) .toast{bottom:124px}}
+.dropbox{width:100%;min-height:clamp(180px,38dvh,360px);border:2px dashed var(--l2);border-radius:4px;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;cursor:pointer;text-align:center}
+.dropbox:hover:not(:disabled){border-color:var(--ac);background:var(--acs)}
+.dropbox .i{width:44px;height:44px;color:var(--act)}
+.dropbox b{font-size:18px;font-weight:500}
+.bodies{margin:0 -16px;max-height:45dvh;overflow:auto}
+.bodies .li{cursor:pointer}
+.bodies canvas{width:84px;height:60px;flex:none}
+.link{padding:0;background:none;white-space:normal;height:auto!important;text-align:left;font-size:14px!important;font-weight:400!important}
+.link:hover{background:none;text-decoration:underline}

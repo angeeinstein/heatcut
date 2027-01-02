@@ -1,11 +1,19 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { mdiChevronDown, mdiClose } from '@mdi/js';
+import { mdiAlertOctagonOutline, mdiChevronDown, mdiClose } from '@mdi/js';
 import type { Airfoil, Job, JobSpec, Point, Shape } from './api';
-import { partsOf } from './api';
+import { partsOf, post } from './api';
+import { run } from './store';
 
 export const Icon = ({ path, className = '' }: { path: string; className?: string }) => (
   <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
+);
+
+/** In the top bar, and at the same place in every dialog, because nothing outside of an open dialog can be clicked. */
+export const StopButton = () => (
+  <button type="button" className="btn stopb" onClick={() => run(() => post('/emergency-stop'))}>
+    <Icon path={mdiAlertOctagonOutline} />STOP
+  </button>
 );
 
 /** A panel that can be folded. The browser remembers it. */
@@ -57,6 +65,7 @@ export function Fold(props: { id: string; title: ReactNode; summary?: ReactNode;
 export function Field(props: {
   label: string; unit?: string; live?: string; value: string; onChange: (value: string) => void;
   numeric?: boolean; disabled?: boolean; name?: string; onEnter?: () => void; maxLength?: number; placeholder?: string;
+  wrong?: boolean; // marks the field
 }) {
   return (
     <label className="fd">
@@ -64,7 +73,7 @@ export function Field(props: {
       {props.live !== undefined && <em>{props.live}</em>}
       <input
         className="n" value={props.value} disabled={props.disabled} maxLength={props.maxLength}
-        placeholder={props.placeholder} aria-label={props.name} inputMode={props.numeric ? 'decimal' : undefined} autoComplete="off"
+        placeholder={props.placeholder} aria-label={props.name} aria-invalid={props.wrong || undefined} inputMode={props.numeric ? 'decimal' : undefined} autoComplete="off"
         onChange={(e) => props.onChange(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && props.onEnter?.()}
       />
@@ -76,16 +85,20 @@ export function Field(props: {
 /** Accepts a decimal comma. Anything else that is not a number becomes NaN. */
 export const toNumber = (text: string) => (text.trim() === '' ? NaN : Number(text.trim().replace(',', '.')));
 
-/** Reports only valid numbers, and NaN while the text is not one. */
+/** Reports only valid numbers, and NaN while the text is not one, which also marks the field. */
 export function NumberField(props: {
   label: string; unit?: string; value: number; onChange: (value: number) => void; disabled?: boolean; name?: string; onEnter?: () => void;
+  optional?: boolean; // may stay empty
+  positive?: boolean; // 0 makes no sense
 }) {
   const [text, setText] = useState(Number.isNaN(props.value) ? '' : String(props.value));
   // Follow changes from outside, but do not touch what is being typed.
   if (!Number.isNaN(props.value) && toNumber(text) !== props.value) setText(String(props.value));
+  const number = toNumber(text);
+  const wrong = Number.isNaN(number) ? !props.optional || text.trim() !== '' : !!props.positive && number <= 0;
   return (
     <Field
-      label={props.label} unit={props.unit} numeric disabled={props.disabled} name={props.name} onEnter={props.onEnter}
+      wrong={wrong} label={props.label} unit={props.unit} numeric disabled={props.disabled} name={props.name} onEnter={props.onEnter}
       value={text} onChange={(value) => { setText(value); props.onChange(toNumber(value)); }}
     />
   );
@@ -117,6 +130,7 @@ export function Dialog(props: { title: string; onClose: () => void; children: Re
         <button className="ib" onClick={props.onClose} aria-label="Close"><Icon path={mdiClose} /></button>
       </header>
       <div className="stack" style={{ padding: 16 }}>{props.children}</div>
+      <StopButton />
     </dialog>
   );
 }
@@ -159,7 +173,7 @@ export const day = (time: number) => {
 const airfoilName = (airfoil: Airfoil) => (airfoil.kind === 'naca' ? `NACA ${airfoil.code}` : airfoil.name || 'own airfoil');
 
 export const describe = (shape: Shape, source = '') =>
-  shape.kind === 'step' ? source || 'STEP file'
+  shape.kind === 'step' ? `${shape.body ? `Body ${shape.body + 1} of ` : ''}${source || 'STEP file'}`
   : shape.kind === 'wing_panel' ? `Wing, ${airfoilName(shape.left_airfoil)}, ${shape.left_chord} to ${shape.right_chord} mm`
   : shape.kind === 'text' ? `“${shape.text.replace(/\s+/g, ' ')}”, ${shape.height} mm high`
   : shape.kind === 'outline' ? source || shape.source || 'Drawing'

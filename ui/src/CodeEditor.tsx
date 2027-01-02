@@ -11,7 +11,7 @@ import {
 import { tags } from '@lezer/highlight';
 import type { Job, JobSpec } from './api';
 import { post } from './api';
-import { Dialog, Icon, clock } from './parts';
+import { Dialog, Icon, clock, StopButton } from './parts';
 
 const gcode = StreamLanguage.define({
   token(stream) {
@@ -163,6 +163,7 @@ export function CodeEditor({ spec, text, onSave, onClose }: {
           </div>
         </Dialog>
       )}
+      <StopButton />
     </dialog>
   );
 }

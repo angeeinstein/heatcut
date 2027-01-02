@@ -1,13 +1,15 @@
 // Opening STEP files and drawings.
 import { useEffect, useState } from 'react';
 import { mdiFileUploadOutline, mdiPlus } from '@mdi/js';
-import type { Block, BlockPart, FoamSize, Job, JobSpec, Mesh, StepFile, StepShape } from './api';
+import type { Block, BlockPart, FoamSize, Job, JobSpec, Mesh, StepFile } from './api';
 import { CORNER_BOW, LESS_IF_THIN, get, newId, post, put } from './api';
+import { askForBodies } from './Bodies';
 import { pickFiles } from './files';
 import { Dialog, Icon, sketch } from './parts';
 import { arrange, readDrawing } from './BlockParts';
 import { cuttingOf } from './paces';
 import { go, showError, useStore } from './store';
+import { TOUCHSCREEN } from './touchscreen';
 
 const up = (value: number, step: number) => Number((Math.ceil(value / step - 1e-9) * step).toFixed(3));
 
@@ -25,21 +27,26 @@ export const FLAT_ROOM: Block = { x: 300, length: 1500, height: 400, width: 100 
 /** Shows the file in Prepare while the rest is worked out, if it becomes a project of its own. */
 const showIncoming = (model: Mesh[]) => useStore.setState(({ incoming }) => (incoming && !incoming.project ? { incoming: { ...incoming, model } } : {}));
 
-/** Uploads a STEP file and chooses the first body that can be cut. */
-async function uploadStep(file: File): Promise<{ shape: StepShape; size: [number, number, number]; problem: string; pieces: number }> {
+/** Uploads a STEP file. If it holds several bodies, the user says which ones to cut. */
+async function uploadStep(file: File): Promise<Omit<Read, 'ignored'>[]> {
   const { file: name, bodies } = await post<{ file: string; bodies: Mesh[] }>('/files', file);
   showIncoming(bodies);
   useStore.setState(({ opening }) => ({ opening: opening.replace('Reading', 'Checking') }));
   const content = await get<StepFile>(`/files/${name}`);
-  const body = Math.max(0, content.bodies.findIndex((b) => b.directions.some((d) => d.cuttable)));
-  const [best] = content.bodies[body]!.directions;
-  showIncoming([content.bodies[body]!.mesh]);
-  return {
-    shape: { kind: 'step', file: content.file, body, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
-    size: best?.size ?? content.bodies[body]!.size,
-    pieces: best?.panels.length ?? 1,
-    problem: best?.cuttable ? '' : `A straight wire cannot cut this part. ${best?.reason ?? ''}`.trim(),
-  };
+  const chosen = content.bodies.length > 1 ? await askForBodies(file.name, content.bodies) : [0];
+  if (chosen.length) showIncoming(chosen.map((i) => content.bodies[i]!.mesh));
+  return chosen.map((body) => {
+    const { directions: [best], size } = content.bodies[body]!;
+    return {
+      part: {
+        name: file.name.slice(0, 200), panel: 0, placement: AT_CENTRE,
+        shape: { kind: 'step', file: content.file, body, wire_axis: null, roll: 0, swap_ends: false, silhouette: false },
+      },
+      size: best?.size ?? size,
+      pieces: best?.panels.length ?? 1,
+      problem: best?.cuttable ? '' : `A straight wire cannot cut this part. ${best?.reason ?? ''}`.trim(),
+    };
+  });
 }
 
 /** The page that is shown until the new project is there. */
@@ -56,14 +63,15 @@ interface Read {
   ignored: string; // what was left out of a drawing
 }
 
-async function readFile(file: File): Promise<Read> {
-  const part = { name: file.name.slice(0, 200), panel: 0, placement: AT_CENTRE };
+/** The parts in a file. */
+async function readFile(file: File): Promise<Read[]> {
   if (/\.(dxf|svg)$/i.test(file.name)) {
     const { shape, size, ignored } = await readDrawing(file);
-    return { part: { ...part, shape }, size: [size[0], FLAT_ROOM.width, size[1]], problem: '', pieces: 1, ignored };
+    const part = { name: file.name.slice(0, 200), panel: 0, placement: AT_CENTRE, shape };
+    return [{ part, size: [size[0], FLAT_ROOM.width, size[1]], problem: '', pieces: 1, ignored }];
   }
   if (!/\.(step|stp)$/i.test(file.name)) throw new Error('Only STEP files (.step or .stp) and drawings (.dxf or .svg) can be opened.');
-  return { ...await uploadStep(file).then(({ shape, ...rest }) => ({ part: { ...part, shape }, ...rest })), ignored: '' };
+  return (await uploadStep(file)).map((read) => ({ ...read, ignored: '' }));
 }
 
 /** Reads files one after the other. What cannot be used is shown to the user, and the others go on.
@@ -77,18 +85,22 @@ async function readFiles(files: File[], alone = false): Promise<Read[]> {
     useStore.setState({ opening: files.length > 1 ? `Reading ${i + 1} of ${files.length}…` : 'Reading the file…' });
     const tell = (text: string) => problems.push({ name: file.name, text });
     try {
-      const found = await readFile(file);
-      if (found.ignored) tell(`Left out of the drawing: ${found.ignored}.`);
-      if (found.problem && !alone) tell(found.problem);
-      else read.push(found);
-      if (found.pieces > 1 && !alone) {
-        tell(`This part has to be cut in ${found.pieces} pieces, and only the first is in the block. For the others, copy the part and choose another piece for the copy.`);
+      const all = await readFile(file);
+      for (const found of all) {
+        const shown = alone && all.length === 1;
+        const which = all.length > 1 && found.part.shape.kind === 'step' ? `Body ${found.part.shape.body + 1}: ` : '';
+        if (found.ignored) tell(`Left out of the drawing: ${found.ignored}.`);
+        if (found.problem && !shown) tell(which + found.problem);
+        else read.push(found);
+        if (found.pieces > 1 && !shown) {
+          tell(`${which}This part has to be cut in ${found.pieces} pieces, and only the first is in the block. For the others, copy the part and choose another piece for the copy.`);
+        }
       }
     } catch (error) {
       tell(error instanceof Error ? error.message : String(error));
     }
   }
-  if (files.length > 1) useStore.setState({ problems });
+  if (files.length > 1 || problems.length > 1) useStore.setState({ problems });
   else if (problems.length) showError(problems.at(-1)!.text);
   return read;
 }
@@ -200,6 +212,18 @@ export function OpenButton({ className = 'btn pri' }: { className?: string }) {
   return (
     <button className={className} disabled={!!opening} title="Open one or more STEP files or drawings" onClick={() => pickFiles(ENDINGS, openFiles)}>
       <Icon path={mdiFileUploadOutline} />{opening ? 'Opening…' : 'Open file'}
+    </button>
+  );
+}
+
+/** For pages that have nothing else to show yet. Files can be dropped anywhere; this is where one would try it. */
+export function OpenArea() {
+  const opening = useStore((s) => s.opening);
+  return (
+    <button className="dropbox" disabled={!!opening} onClick={() => pickFiles(ENDINGS, openFiles)}>
+      <Icon path={mdiFileUploadOutline} />
+      <b>{opening || (TOUCHSCREEN || matchMedia('(pointer: coarse)').matches ? 'Tap to choose files' : 'Drop files here, or click to choose them')}</b>
+      <span className="mut">STEP files (.step, .stp) and drawings (.dxf, .svg). Several files go into one block.</span>
     </button>
   );
 }

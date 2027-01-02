@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   mdiArrowAll, mdiArrowLeft, mdiCogs, mdiCrosshairsGps, mdiDelete, mdiDotsGrid, mdiFlash, mdiGestureTapButton, mdiLanConnect, mdiLockOutline, mdiPlus, mdiPower,
   mdiThemeLightDark, mdiUpdate,
@@ -6,11 +6,11 @@ import {
 import { ActionDialog } from './ActionDialog';
 import type { Connection, Param, QuickAction, UsbDevice } from './api';
 import { get, put, remove } from './api';
-import { Confirm, Icon, Seg, toNumber } from './parts';
+import { Confirm, Dialog, Icon, Seg, toNumber } from './parts';
 import { AdminPin, NeedsPin } from './Pin';
 import { Power } from './Power';
 import { Software } from './Software';
-import { go, run, setTheme, showError, useStore } from './store';
+import { go, leave, run, setTheme, showError, useStore } from './store';
 import { TOUCHSCREEN } from './touchscreen';
 
 const HOMING = /\.hom(e|ing)_/;
@@ -173,15 +173,25 @@ function Values({ filter }: { filter: (path: string) => boolean }) {
   const about = (p: Param) => (p.note === 'Set in HeatCut' ? 'Changed by you' : [CONFIDENCE[p.confidence] ?? p.confidence, p.note].filter(Boolean).join('. '));
   const save = async () => {
     const values = Object.fromEntries(changed.map(([path, text]) => [path, toNumber(text)]));
-    if (await run(() => put('/machine', values))) setTyped({});
+    const done = await run(() => put('/machine', values));
+    if (done) setTyped({});
+    return done;
   };
+  const latest = useRef(save);
+  latest.current = save;
+  const dirty = changed.length > 0;
+  useEffect(() => {
+    if (!dirty) return;
+    useStore.setState({ unsaved: { save: wrong ? null : () => latest.current() } });
+    return () => useStore.setState({ unsaved: null });
+  }, [dirty, wrong]);
   return (
     <>
       {shown.map(([path, p]) => (
         <div className="sr" key={path}>
           <span style={{ flex: 1, minWidth: 180 }}>{title(path)}<br /><span className="mut small">{about(p)}</span></span>
           <label className="fd">
-            <input className="n" inputMode="decimal" aria-label={title(path)} value={typed[path] ?? String(p.value)} onChange={(e) => setTyped({ ...typed, [path]: e.target.value })} />
+            <input className="n" inputMode="decimal" aria-label={title(path)} aria-invalid={Number.isNaN(toNumber(typed[path] ?? String(p.value))) || undefined} value={typed[path] ?? String(p.value)} onChange={(e) => setTyped({ ...typed, [path]: e.target.value })} />
             <i>{UNITS[p.unit] ?? p.unit}</i>
           </label>
         </div>
@@ -198,6 +208,26 @@ function Values({ filter }: { filter: (path: string) => boolean }) {
         />
       )}
     </>
+  );
+}
+
+/** Asks what happens to changed values when their page is left. Belongs once on the page. */
+export function LeaveDialog() {
+  const leaving = useStore((s) => s.leaving);
+  const save = useStore((s) => s.unsaved?.save);
+  if (leaving === null) return null;
+  const stay = () => useStore.setState({ leaving: null });
+  return (
+    <Dialog title="Save your changes?" onClose={stay}>
+      <p>{save ? 'You changed machine values and did not save them. Saving connects again, so the machine must be homed afterwards.'
+        : 'You changed machine values, but one of them is empty or not a number. Go back to correct it, or discard the changes.'}</p>
+      <div className="row">
+        <span className="sp" />
+        <button className="btn txt" onClick={stay}>Back</button>
+        <button className="btn" onClick={leave}>Discard</button>
+        <button className="btn pri" disabled={!save} onClick={async () => { if (await save?.()) leave(); }}><NeedsPin />Save</button>
+      </div>
+    </Dialog>
   );
 }
 

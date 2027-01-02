@@ -207,8 +207,8 @@ function Measurements({ project, test, width, job }: { project: Project; test: F
         {test.slit && (
           <>
             <div className="g2">
-              <NumberField label="Slit at the side" unit="mm" value={entered.side ?? NaN} onChange={(side) => setEntered((e) => ({ ...e, side: number(side) }))} />
-              <NumberField label="In the middle" unit="mm" value={entered.middle ?? NaN} onChange={(middle) => setEntered((e) => ({ ...e, middle: number(middle) }))} />
+              <NumberField label="Slit at the side" unit="mm" optional value={entered.side ?? NaN} onChange={(side) => setEntered((e) => ({ ...e, side: number(side) }))} />
+              <NumberField label="In the middle" unit="mm" optional value={entered.middle ?? NaN} onChange={(middle) => setEntered((e) => ({ ...e, middle: number(middle) }))} />
             </div>
             <p className="mut small">The last cut only makes a slit. Push a thin ruler into it at the side of the block and in the middle, and enter how deep it goes. The difference shows how far the wire trails.</p>
           </>
@@ -227,7 +227,7 @@ function StripRow({ index, speed, power, strip, onChange, number }: {
     <>
       <b className="n">{index + 1}</b>
       <span className="n small">{speed} mm/s<br /><span className="mut">{power} W</span></span>
-      <NumberField label="" unit="mm" value={strip.thickness ?? NaN} onChange={(value) => onChange({ thickness: number(value) })} name={`Thickness of strip ${index + 1}`} />
+      <NumberField label="" unit="mm" optional value={strip.thickness ?? NaN} onChange={(value) => onChange({ thickness: number(value) })} name={`Thickness of strip ${index + 1}`} />
       <input type="checkbox" aria-label={`Strip ${index + 1} is clean`} checked={strip.clean} onChange={(e) => onChange({ clean: e.target.checked })} />
     </>
   );
