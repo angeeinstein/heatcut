@@ -28,6 +28,7 @@ interface Store {
   waited: number; // counts work that ended after its project was left, and changed it
   foam: Foam | null; // on the simulated table, while it is watched
   next: { project: string; panel: number; cut: 'shape' | 'ends' } | null; // what Prepare shall show when it opens the project
+  freeWire: boolean; // the Dashboard shows how to get the wire out of the foam
   finished: boolean; // a cut has ended and its result was not dismissed yet
   heat: { time: number; power: number }[]; // the last minute
   toast: { id: number; text: string } | null;
@@ -62,6 +63,7 @@ export const useStore = create<Store>(() => ({
   waited: 0,
   foam: null,
   next: null,
+  freeWire: false,
   finished: false,
   heat: [],
   toast: null,
@@ -176,7 +178,7 @@ function receive(live: StateMessage): void {
     loadAgain();
   }
   if (live.job && live.job.started !== before?.job?.started) {
-    set({ finished: false });
+    set({ finished: false, freeWire: false });
     fetchJson<Job | null>('/job').then((job) => set({ job }), () => undefined);
   }
   const lastSeen = before?.events.at(-1)?.id;
@@ -259,10 +261,11 @@ const send = (message: unknown) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 };
 
-/** Moves while a button is held. The server stops by itself if the repeats stop coming. */
-export function startHold(jog: Jog): void {
+/** Moves while a button is held. The server stops by itself if the repeats stop coming.
+ *  With a power in W, the wire is heated before it moves, to free it from the foam. */
+export function startHold(jog: Jog, power?: number): void {
   clearInterval(holdTimer);
-  const repeat = () => send({ type: 'hold_jog', jog });
+  const repeat = () => send(power === undefined ? { type: 'hold_jog', jog } : { type: 'hold_free', jog: { ...jog, power } });
   repeat();
   holdTimer = setInterval(repeat, 150);
 }

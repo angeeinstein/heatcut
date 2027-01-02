@@ -8,7 +8,7 @@ of the wire and its measurement. The connection is described in [PROTOCOL.md](..
 
 | | |
 |---|---|
-| Run with HeatCut in grblHAL's PC simulator | homing, jogs, whole cuts, pause, speed and heat changes, emergency stop, pulled cable, broken wire, stuck switch |
+| Run with HeatCut in grblHAL's PC simulator | homing, jogs, whole cuts, pause, STOP and continue, freeing the wire, speed and heat changes, emergency stop, pulled cable, broken wire, stuck switch |
 | Compared with HeatCut's own reader on a PC | several thousand jobs, good and faulty |
 | Only compiled | Octopus Pro V1.1 (H723) with TMC5160, with and without the current sensor |
 | Never run at all | the driver of the INA228 current sensor, and anything on a real board |

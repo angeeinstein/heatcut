@@ -150,13 +150,14 @@ async def cutter(new: Callable[..., Awaitable[Machine]]) -> Machine:
     return made
 
 
-async def test_nothing_moves_or_heats_before_homing(cutter: Machine) -> None:
+async def test_what_is_refused_before_homing(cutter: Machine) -> None:
     status = await cutter.backend.status()
     assert status.state is MachineState.NOT_HOMED
     assert status.homed == frozenset()
     for action in (
         cutter.backend.jog({Axis.LEFT_X: 5}, 10),
-        cutter.backend.set_heater_power(20),
+        cutter.backend._command("$J=G90 X5 A5 F600"),
+        cutter.backend._command("$F=test"),
         cutter.backend._command("G1 X10 F100"),
         cutter.backend._command("$X"),
         cutter.backend._command("$C"),
@@ -343,6 +344,82 @@ async def test_pause_and_resume(cutter: Machine) -> None:
     assert cutter.board.heat()[-1][2] == pytest.approx(cutter.steps(status), abs=8)
 
 
+@pytest.mark.parametrize("when", ["cutting", "paused", "reheating"])
+async def test_stop_pauses_and_the_cut_can_go_on(cutter: Machine, when: str) -> None:
+    await cutter.home()
+    await cutter.run(LONG.format(x=305, f=3))
+    await cutter.until(lambda status: status.position.left_x > 40)
+    if when != "cutting":
+        await cutter.backend.pause()
+        await cutter.state(MachineState.PAUSED)
+    if when == "reheating":
+        await cutter.backend.resume()
+        await cutter.state(MachineState.RESUMING)
+    await cutter.backend.stop()
+    await cutter.state(MachineState.PAUSED)
+    assert cutter.board.power() == 0
+    await asyncio.sleep(1)
+    assert (await cutter.backend.status()).state is MachineState.PAUSED
+    await cutter.backend.resume()
+    await cutter.state(MachineState.RUNNING)
+    assert cutter.board.power() == pytest.approx(30, rel=0.001)
+    status = await cutter.state(MachineState.IDLE)
+    assert cutter.steps(status) == (24400, 16000, 16000, 24400)
+    assert cutter.board.heat()[-1][2] == pytest.approx(cutter.steps(status), abs=8)
+
+
+async def test_stop_while_the_wire_heats_up(cutter: Machine) -> None:
+    await cutter.home()
+    await cutter.run("M3 S30\nG4 P8\nG1 X15 A15 F600\nM5\nM2")
+    await cutter.until(lambda status: status.heater.commanded_power == 30)
+    await cutter.backend.stop()
+    await cutter.state(MachineState.PAUSED)
+    assert cutter.board.power() == 0
+    await cutter.backend.resume()
+    assert (await cutter.state(MachineState.IDLE)).position.left_x == 15
+
+
+async def test_stop_ends_jogs_heat_and_homing(cutter: Machine) -> None:
+    await cutter.home()
+    await cutter.backend.set_heater_power(20)
+    await cutter.backend.jog({Axis.LEFT_X: 300, Axis.RIGHT_X: 300}, 20)
+    await cutter.until(lambda status: status.position.left_x > 20)
+    await cutter.backend.stop()
+    status = await cutter.state(MachineState.IDLE)
+    assert status.position.left_x < 200 and status.homed == ALL
+    assert cutter.board.power() == 0
+    await cutter.backend.home()
+    await cutter.state(MachineState.HOMING)
+    await cutter.backend.stop()
+    await cutter.state(MachineState.NOT_HOMED)
+
+
+async def test_wire_is_freed_after_an_emergency_stop(cutter: Machine) -> None:
+    await cutter.home()
+    await cutter.run(LONG.format(x=305, f=3))
+    await cutter.until(lambda status: status.position.left_x > 40)
+    await cutter.backend.emergency_stop()
+    await cutter.state(MachineState.EMERGENCY_STOP)
+    with pytest.raises(CommandRejected, match="emergency stop"):
+        await cutter.backend.set_heater_power(20)
+    await cutter.backend.reset()
+    before = await cutter.state(MachineState.NOT_HOMED)
+    with pytest.raises(CommandRejected, match="homed"):
+        await cutter.backend.jog({Axis.LEFT_Z: 20}, 5)
+    await cutter.backend.set_heater_power(20)
+    await cutter.backend.jog({Axis.LEFT_Z: 20, Axis.RIGHT_Z: 20}, 5)
+    await cutter.state(MachineState.JOGGING)
+    assert cutter.board.power() == pytest.approx(20, rel=0.001)
+    after = await cutter.state(MachineState.NOT_HOMED)
+    assert after.position.left_z - before.position.left_z == pytest.approx(20, abs=0.01)
+    assert after.position.right_z - before.position.right_z == pytest.approx(20, abs=0.01)
+    assert cutter.board.power() == pytest.approx(20, rel=0.001)
+    await cutter.backend.stop()
+    await asyncio.sleep(0.05)
+    assert cutter.board.power() == 0
+    assert (await cutter.home()).homed == ALL
+
+
 async def test_pause_while_the_wire_heats_up(cutter: Machine) -> None:
     await cutter.home()
     await cutter.run("M3 S30\nG4 P8\nG1 X15 A15 F600\nM5\nM2")
@@ -415,8 +492,6 @@ async def test_emergency_stop_and_reset(cutter: Machine) -> None:
         await cutter.backend.home()
     await cutter.backend.reset()
     await cutter.state(MachineState.NOT_HOMED)
-    with pytest.raises(CommandRejected, match="homed"):
-        await cutter.backend.set_heater_power(10)
     assert (await cutter.home()).homed == ALL
     assert cutter.board.power() == 0
 

@@ -28,6 +28,8 @@ class FakeController:
         self.overrides: list[int] | None = None
         """Speed and power in percent, reported during a job if set."""
         self.silent = False
+        self.ignored: set[int] = set()
+        """Real-time bytes it does not react to."""
         self.hold_upload = asyncio.Event()
         self.hold_upload.set()
         self.port = 0
@@ -97,8 +99,15 @@ class FakeController:
             self.overrides[index] += change
             return
         self.realtime.append(byte)
+        if byte in self.ignored:
+            return
         if byte == ord("!"):
             self.state = "Hold:0"
+        elif byte == 0xC1:
+            self.power = 0.0
+            self.state = {"Run": "Hold:0", "Jog": "Idle" if self.homed else "Alarm:11"}.get(
+                self.state, self.state
+            )
         elif byte == ord("~"):
             self.state = "Run"
         elif byte == 0x9F:
@@ -107,7 +116,7 @@ class FakeController:
             self.state, self.homed, self.power = "Alarm:11", 0, 0.0
             self._write("GrblHAL 1.1f ['$' or '$HELP' for help]")
         elif byte in (0x19, 0x85):
-            self.state = "Idle"
+            self.state = "Idle" if self.homed else self.state.replace("Jog", "Alarm:11")
             if byte == 0x19:
                 self.power = 0.0
 
@@ -121,7 +130,7 @@ class FakeController:
                 return 0
         if line == "$I":
             self._write("[AXS:4:XYZA]")
-            self._write("[HEATCUT:2]")
+            self._write("[HEATCUT:3]")
         elif line == "$H":
             self.state, self.homed = "Idle", 15
         elif line.startswith("$J"):

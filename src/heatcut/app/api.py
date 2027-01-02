@@ -54,6 +54,11 @@ class JogRequest(_Model):
     speed: Annotated[float, Field(gt=0, le=1000)]
 
 
+class FreeRequest(JogRequest):
+    power: Annotated[float, Field(gt=0, le=10000)]
+    """For the wire in W."""
+
+
 class HeaterRequest(_Model):
     power: Annotated[float, Field(ge=0, le=10000)]
 
@@ -144,6 +149,9 @@ def state_message(core: Core) -> dict[str, Any]:
         "machine": machine,
         "revision": core.revision,
         "action": controller.action,
+        "freeing": (
+            ("moving" if controller.freeing.moving else "heating") if controller.freeing else None
+        ),
         "job": (
             {
                 "project": active.project,
@@ -154,6 +162,7 @@ def state_message(core: Core) -> dict[str, Any]:
                 "time_done": active.time_done,
                 "speed_percent": active.wanted.speed,
                 "power_percent": active.wanted.power,
+                "stopped": active.stopped,
             }
             if active
             else None
@@ -510,6 +519,11 @@ def _routes(core: Core) -> APIRouter:
         controller.start_action(action.name, read_lines(controller.config, action.lines))
         return Response(status_code=204)
 
+    @router.post("/stop")
+    async def stop() -> Response:
+        """What the STOP button does. A cut can go on afterwards."""
+        return await done(controller.stop())
+
     @router.post("/emergency-stop")
     async def emergency_stop() -> Response:
         return await done(controller.emergency_stop())
@@ -543,6 +557,9 @@ def _routes(core: Core) -> APIRouter:
                     if message.get("type") == "hold_jog":
                         request = JogRequest.model_validate(message.get("jog"))
                         await controller.hold_jog(client, request.distance, request.speed)
+                    elif message.get("type") == "hold_free":
+                        free = FreeRequest.model_validate(message.get("jog"))
+                        await controller.hold_free(client, free.distance, free.speed, free.power)
                     elif message.get("type") == "release_jog":
                         await controller.release_jog(client)
                 except ValidationError:

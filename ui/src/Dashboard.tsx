@@ -6,6 +6,7 @@ import type { MachineState, Progress } from './api';
 import { post } from './api';
 import { CutDialog, type Cut } from './CutDialog';
 import { useNext } from './Blocks';
+import { FreeWire } from './FreeWire';
 import { JOB_STATES, MachinePanel, MovePanel, WirePanel, useHeater, useIdle } from './machine';
 import { Icon, Panel, Seg, Thumbnail, clock, describeAll, sketch, timeOfDay } from './parts';
 import { go, run, useStore } from './store';
@@ -38,7 +39,9 @@ function Status() {
   const progress = live?.job ?? null;
   const cutting = !!machine && JOB_STATES.includes(machine.state);
   const moving = !!machine && (['homing', 'jogging'].includes(machine.state) || live!.action !== null);
-  const text = !machine ? 'Not connected' : live!.action !== null ? live!.action : STATES[machine.state];
+  const text = !machine ? 'Not connected' : live!.action !== null ? live!.action
+    : machine.state === 'paused' && progress?.stopped ? 'Stopped' : STATES[machine.state];
+  const freeing = useStore((s) => s.freeWire) && !!machine;
   const part = progress?.fraction ?? 0;
   const ring = 2 * Math.PI * 10;
 
@@ -52,7 +55,7 @@ function Status() {
         <h2 role="status" className="name">{text}{progress && `, ${Math.floor(part * 100)} %`}</h2>
         {moving && !cutting && <button className="btn" onClick={() => run(() => post('/cancel'))}>Stop</button>}
       </header>
-      {cutting ? <Running progress={progress} state={machine.state} />
+      {cutting ? <Running progress={progress} state={machine.state} /> : freeing ? <FreeWire state={machine.state} />
         : (
           <>
             {finished && <Finished onAgain={setCut} />}
@@ -68,7 +71,12 @@ function Status() {
 function Running({ progress, state }: { progress: Progress | null; state: MachineState }) {
   const job = useStore((s) => s.job);
   const program = useStore((s) => s.live?.machine?.program);
-  const [ending, setEnding] = useState(false);
+  const reheat = useStore((s) => s.info?.params['heater.reheat_time']?.value);
+  const [ending, setEnding] = useState<'free' | 'end' | null>(null);
+  const paused = state === 'paused';
+  const end = async () => {
+    if (await run(() => post('/cancel')) && ending === 'free') useStore.setState({ freeWire: true });
+  };
   return (
     <>
       <div className="row pad">
@@ -82,21 +90,29 @@ function Running({ progress, state }: { progress: Progress | null; state: Machin
       </div>
       {ending ? (
         <div className="pad stack" style={{ paddingTop: 0, gap: 10 }}>
-          <p>A cancelled cut cannot be continued. The wire stays in the foam and goes cold. A cold wire can tear when it is moved, so heat it first.</p>
+          <p>
+            {ending === 'free' ? 'This ends the cut, and it cannot be continued. Then you move the hot wire out of the foam.'
+              : 'A cut that was ended cannot be continued. The wire stays where it is and goes cold.'}
+          </p>
           <div className="g2">
-            <button className="btn" onClick={() => setEnding(false)}>Keep cutting</button>
-            <button className="btn er" onClick={() => run(() => post('/cancel'))}>Cancel cut</button>
+            <button className="btn" onClick={() => setEnding(null)}>Back</button>
+            <button className="btn er" onClick={end}>{ending === 'free' ? 'Free the wire' : 'End the cut'}</button>
           </div>
         </div>
       ) : (
         <div className="g2 pad" style={{ paddingTop: 0 }}>
-          {state === 'paused'
-            ? <button className="btn pri" onClick={() => run(() => post('/job/resume'))}>Continue</button>
+          {paused
+            ? <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => run(() => post('/job/resume'))}>Continue</button>
             : <button className="btn pri" disabled={state !== 'running'} onClick={() => run(() => post('/job/pause'))}>Pause</button>}
-          <button className="btn" onClick={() => setEnding(true)}>Cancel cut</button>
+          {paused && <button className="btn" onClick={() => setEnding('free')}>Free the wire</button>}
+          <button className="btn" onClick={() => setEnding('end')}>End the cut</button>
         </div>
       )}
-      {state === 'paused' && <p className="mut small" style={{ padding: '0 12px 12px' }}>The wire is off while paused. It is heated again before the cut continues.</p>}
+      {paused && !ending && (
+        <p className="mut small" style={{ padding: '0 12px 12px' }}>
+          The wire is off and the motors hold it in place. Continue heats it for {reheat ?? 'a few'} s and goes on from here. A small mark may stay where it stood.
+        </p>
+      )}
       <div className="bt"><Numbers progress={progress} /></div>
     </>
   );
@@ -137,11 +153,12 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
         <span className={good ? 'ok' : 'er'}><Icon path={good ? mdiCheckCircleOutline : mdiAlertOutline} /></span>
         <span>
           {good ? `${name} finished after ${clock(cut.cutting_time)} of cutting`
-            : `${name} ${cut.result === 'cancelled' ? 'was cancelled' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, heat it and move it out by hand.`}
+            : `${name} ${cut.result === 'cancelled' ? 'was ended' : 'was stopped'} at ${Math.floor(cut.fraction * 100)} %. If the wire is still in the foam, free it before you home the machine or cut again.`}
           {off !== null && <><br /><span className="mut small">In the simulation, the part is within {Math.max(0.1, off).toFixed(1)} mm of its shape.</span></>}
         </span>
       </div>
       <div className="g2">
+        {!good && <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => useStore.setState({ freeWire: true })}>Free the wire</button>}
         {test && <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => go(`prepare/${cut.project}`)}>Enter the measurements</button>}
         {good && next && (
           <button className="btn pri" style={{ gridColumn: '1/3' }} onClick={() => {
@@ -149,7 +166,7 @@ function Finished({ onAgain }: { onAgain: (cut: Cut) => void }) {
             go(`prepare/${cut.project}`);
           }}><span className="name">Next: {next.name}</span></button>
         )}
-        <button className={test || (good && next) ? 'btn' : 'btn pri'} onClick={() => onAgain({ spec: cut.spec, project: cut.project })}>Cut again</button>
+        <button className={!good || test || next ? 'btn' : 'btn pri'} onClick={() => onAgain({ spec: cut.spec, project: cut.project })}>Cut again</button>
         <button className="btn" onClick={() => useStore.setState({ finished: false })}>Close</button>
       </div>
     </div>

@@ -32,6 +32,7 @@ class Limits(ctypes.Structure):
         ("max_extension", ctypes.c_float),
         ("max_power", ctypes.c_float),
         ("max_stationary_hot", ctypes.c_float),
+        ("homed", ctypes.c_bool),
     ]
 
 
@@ -109,6 +110,7 @@ class Board:
             config.wire.max_extension.value,
             config.heater.max_power.value,
             config.heater.max_stationary_hot.value,
+            True,
         )
 
     def order(self, position: AxisPosition) -> list[float]:
@@ -298,7 +300,9 @@ def test_random_jobs(board: Board, machine: MachineConfig) -> None:
     assert 1000 < good < 3500  # both kinds were tried
 
 
-def test_jogs(board: Board, machine: MachineConfig) -> None:
+@pytest.mark.parametrize("homed", [True, False])
+def test_jogs(board: Board, machine: MachineConfig, homed: bool) -> None:
+    board.limits.homed = homed
     rng = random.Random(2)
     outcomes = set()
     for _ in range(3000):
@@ -310,6 +314,8 @@ def test_jogs(board: Board, machine: MachineConfig) -> None:
         text = " ".join(
             word if word[1:] else f"{word}{rng.uniform(-size, size):.3f}" for word in words
         )
+        if rng.random() < 0.2:
+            text = f"G91 X{size} A{rng.choice([size, size, size + 1])} Y-{size} Z-{size}"
         text += rng.choice([" F600", " F600", " F600", "", " F0", " F-1", "F12.5"])
         jog, message = Jog(), ctypes.create_string_buffer(80)
         code = board.library.hc_read_jog(
@@ -320,7 +326,7 @@ def test_jogs(board: Board, machine: MachineConfig) -> None:
             message,
         )
         try:
-            move = read_jog(machine, text, START)
+            move = read_jog(machine, text, START, homed)
         except CommandError as error:
             assert code == error.code, (text, message.value, error.message)
         else:
@@ -330,7 +336,8 @@ def test_jogs(board: Board, machine: MachineConfig) -> None:
                 assert list(jog.target) == pytest.approx(board.order(move.end), abs=2e-4), text
                 assert move.speed and jog.feed / 60 == pytest.approx(move.speed), text
         outcomes.add(code)
-    assert outcomes >= {0, 1, 15, 22, 39}
+    board.limits.homed = True
+    assert outcomes >= {0, 1, 15 if homed else 46, 22, 39}
 
 
 def test_heater_lines(board: Board, machine: MachineConfig) -> None:

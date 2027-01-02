@@ -40,6 +40,9 @@ CONNECT_TIMEOUT_S = 20.0
 """Includes starting the simulator."""
 HOLD_LEASE_S = 0.5
 """A held jog button must be confirmed this often, or the motion stops."""
+STOP_REACTION_S = 1.0
+"""STOP becomes an emergency stop if the machine still moves or heats after this long, plus the time
+it needs to brake."""
 OVERRIDE_RANGE = (50, 150)
 """Percent of the speed and power of the running job."""
 _STILL_MM = 0.01
@@ -87,6 +90,8 @@ class ActiveJob:
     """When the machine was last seen in this job."""
     was_cutting: bool = False
     cancelled: bool = False
+    stopped: bool = False
+    """Paused by STOP."""
 
     @property
     def fraction(self) -> float:
@@ -97,6 +102,18 @@ class ActiveJob:
     def remaining(self) -> float:
         total = sum(cut.duration for cut in self.job.cuts)
         return max(0.0, total - self.time_done) * 100 / self.wanted.speed
+
+
+@dataclass(slots=True)
+class Freeing:
+    """The wire is being moved out of the foam: heated first, then moved while a button is held."""
+
+    direction: dict[Axis, float]
+    speed: float
+    power: float
+    hot_from: float
+    """When the wire is hot enough to move."""
+    moving: bool = False
 
 
 Result = Literal["finished", "cancelled", "stopped"]
@@ -147,6 +164,12 @@ class MachineController:
         self._offline_reported = False
         self._hold: tuple[str, float] | None = None
         self._hot_at: tuple[AxisPosition, float] | None = None
+        self.freeing: Freeing | None = None
+        """While a button to free the wire is held."""
+        self._stopping: tuple[float, float] | None = None
+        """When STOP was sent, and until when it must have worked."""
+        self._asked_at = 0.0
+        """When the last status was asked for."""
 
     @property
     def connected(self) -> bool:
@@ -156,7 +179,9 @@ class MachineController:
     def busy(self) -> bool:
         """True while a restart of the application would interrupt something."""
         return self.status is not None and (
-            self.status.state not in _RESTING_STATES or self.action is not None
+            self.status.state not in _RESTING_STATES
+            or self.action is not None
+            or self.freeing is not None
         )
 
     @property
@@ -196,6 +221,7 @@ class MachineController:
             # controller switches the heater off.
             async with asyncio.timeout(self.config.heater.link_timeout.value):
                 await self._backend.heartbeat()
+                self._asked_at = self._clock()
                 status = await self._backend.status()
             self._take(status)
             try:
@@ -211,6 +237,8 @@ class MachineController:
             self._event("info", "Connected to the machine.")
         old = before.state if before else None
         self._follow_job(old, status)
+        if self.active and status.state is MachineState.RUNNING and self._stopping is None:
+            self.active.stopped = False
         if status.state == old:
             return
         if status.state is MachineState.ALARM:
@@ -257,15 +285,18 @@ class MachineController:
 
     async def _apply_rules(self, status: MachineStatus) -> None:
         now = self._clock()
+        await self._check_stop(status, now)
         if self.active and status.overrides and status.overrides != self.active.wanted:
             await self._backend.change_overrides(status.overrides, self.active.wanted)
         if self._hold and now > self._hold[1]:
-            self._hold = None
-            await self._backend.stop_jog()
+            await self._let_go()
+        if self.freeing:
+            await self._free(self.freeing, status, now)
 
         # A hot wire must not stand still. During jobs and pauses the controller sees to that.
         if (
-            status.state not in (MachineState.IDLE, MachineState.JOGGING)
+            status.state not in (MachineState.IDLE, MachineState.NOT_HOMED, MachineState.JOGGING)
+            or (self.freeing and not self.freeing.moving)
             or status.heater.commanded_power <= 0
         ):
             self._hot_at = None
@@ -280,10 +311,26 @@ class MachineController:
     def _moved(a: AxisPosition, b: AxisPosition) -> bool:
         return any(abs(a[axis] - b[axis]) > _STILL_MM for axis in Axis)
 
+    async def _check_stop(self, status: MachineStatus, now: float) -> None:
+        """Make sure that STOP has worked."""
+        if self._stopping is None:
+            return
+        sent, until = self._stopping
+        if (
+            self._asked_at >= sent  # not an answer from before STOP
+            and status.state in (*_RESTING_STATES, MachineState.PAUSED)
+            and status.heater.commanded_power <= 0
+        ):
+            self._stopping = None
+        elif now > until:
+            self._stopping = None
+            self._event("error", "The machine did not react to STOP, so it got an emergency stop.")
+            await self._backend.emergency_stop()
+
     def _went_offline(self, error: Exception) -> None:
         self.status = None
         self.offline_reason = str(error) or "The machine does not answer."
-        self._hold = None
+        self._hold = self.freeing = None
         self._hot_at = None
         self._stop_count += 1  # a job that is still being transferred must not start later
         if not self._offline_reported:
@@ -299,6 +346,9 @@ class MachineController:
             self._end_job(self._reason_to_end(self.active))
         if backend is None:
             return
+        if self._stopping is not None:  # it may still listen, although it does not answer
+            with contextlib.suppress(BackendError, OSError):
+                await backend.emergency_stop()
         with contextlib.suppress(BackendError, OSError, TimeoutError):
             async with asyncio.timeout(2):
                 if status and status.state in JOB_STATES:
@@ -374,8 +424,104 @@ class MachineController:
     async def release_jog(self, client: str) -> None:
         """Stop a held jog. Does nothing if `client` is not moving the machine."""
         if self._hold and self._hold[0] == client:
-            self._hold = None
+            await self._let_go()
+
+    async def _let_go(self) -> None:
+        self._hold = self.freeing = None
+        await self._backend.stop_jog()
+
+    async def hold_free(
+        self, client: str, direction: Mapping[Axis, float], speed: float, power: float
+    ) -> None:
+        """Heat the wire, then move it while a button is held, to get it out of the foam.
+
+        Also possible before homing, because homing would pull the wire down through the foam. Then
+        the positions are unknown: both towers only move together, and only slowly.
+        """
+        lease = self._clock() + HOLD_LEASE_S
+        if self._hold:
+            if self._hold[0] != client:
+                raise CommandRejected("The machine is being moved from another screen.")
+            self._hold = (client, lease)
+            return
+        longest = longest_holder_move(direction)
+        if longest <= 0 or speed <= 0 or power <= 0:
+            raise CommandRejected("No direction, speed or power given.")
+        if (limit := max_wire_power(self.config)) < power:
+            raise CommandRejected(f"The wire supply allows up to {limit:.0f} W.")
+        async with self._command():
+            self._require_unlocked()
+            status = self._require(
+                MachineState.IDLE, MachineState.NOT_HOMED, action="Freeing the wire"
+            )
+            move = {axis: value / longest for axis, value in direction.items() if value}
+            if status.state is MachineState.NOT_HOMED:
+                if any(
+                    abs(move.get(left, 0) - move.get(right, 0)) > 1e-6
+                    for left, right in (
+                        (Axis.LEFT_X, Axis.RIGHT_X),
+                        (Axis.LEFT_Z, Axis.RIGHT_Z),
+                    )
+                ):
+                    raise CommandRejected("Before homing, both towers must move together.")
+                if self._at_switch(move, status):
+                    raise CommandRejected("The machine is at its end in this direction.")
+                speed = min(speed, *(self.config.axis(axis).homing_speed.value for axis in move))
+            self._hold = (client, lease)
+            self.freeing = Freeing(move, speed, power, hot_from=math.inf)
+            try:
+                await self._heat_to_free(self.freeing)
+            except BaseException:
+                self._hold = self.freeing = None
+                raise
+
+    async def _heat_to_free(self, freeing: Freeing) -> None:
+        await self._backend.set_heater_power(freeing.power)
+        reheat = self.config.heater.reheat_time.value / self._time_factor()
+        freeing.hot_from = self._clock() + reheat
+
+    async def _free(self, freeing: Freeing, status: MachineStatus, now: float) -> None:
+        if freeing.moving:
+            # Nothing but the switches tells where the towers are before homing.
+            if not status.homed and self._at_switch(freeing.direction, status):
+                await self._let_go()
+                self._event("warning", "Stopped at the end of the travel.")
+            return
+        if now < freeing.hot_from:
+            return
+        if status.heater.commanded_power <= 0:
+            await self._let_go()
+            self._event("warning", "The wire did not get hot, so it was not moved.")
+            return
+        freeing.moving = True
+        reach = math.hypot(
+            self.config.horizontal.max_position.value - self.config.horizontal.min_position.value,
+            self.config.vertical.max_position.value - self.config.vertical.min_position.value,
+        )
+        far = {axis: value * reach for axis, value in freeing.direction.items()}
+        try:
+            if status.state is MachineState.NOT_HOMED:
+                await self._backend.jog(far, freeing.speed)
+            else:
+                await self._jog(far, freeing.speed)
+        except CommandRejected:
+            self._hold = self.freeing = None
+            raise
+        if self.freeing is not freeing:  # let go or stopped during the call
             await self._backend.stop_jog()
+
+    def _at_switch(self, direction: Mapping[Axis, float], status: MachineStatus) -> bool:
+        """True if an axis would move on towards a home switch that is already pressed."""
+
+        def home_sign(axis: Axis) -> int:
+            limits = self.config.axis(axis)
+            home = limits.home_position.value
+            return -1 if home - limits.min_position.value <= limits.max_position.value - home else 1
+
+        return any(
+            status.home_switches.get(axis, False) and value * home_sign(axis) > 0
+            for axis, value in direction.items()
+        )
 
     async def _jog(self, distance: Mapping[Axis, float], speed: float) -> None:
         self._require_unlocked()
@@ -533,6 +679,8 @@ class MachineController:
     async def resume(self) -> None:
         async with self._command():
             self._require(MachineState.PAUSED, action="Continuing")
+            if self._stopping is not None:
+                raise CommandRejected("The machine is still stopping.")
             await self._backend.resume()
 
     def adjust(self, speed: int, power: int) -> None:
@@ -557,7 +705,7 @@ class MachineController:
             action="Stopping",
         )
         if status.state not in JOB_STATES and status.state is not MachineState.HOMING:
-            self._hold = None
+            self._hold = self.freeing = None
             await self._backend.stop_jog()
             await self._heater_off()
             return
@@ -566,10 +714,31 @@ class MachineController:
         await self._backend.cancel()
         self._event("info", "Cancelled.")
 
+    async def stop(self) -> None:
+        """STOP: brake, heat off, motors hold. A cut can go on afterwards, or be ended.
+
+        Always sent, whatever state we believe the machine is in. If it does not work within a
+        moment, an emergency stop follows, see `_check_stop`.
+        """
+        self._stop_count += 1
+        self._hold = self.freeing = None
+        self._stop_action()
+        braking = max(
+            self.config.axis(axis).max_speed.value / self.config.axis(axis).acceleration.value
+            for axis in Axis
+        )
+        if self._stopping is None:
+            now = self._clock()
+            self._stopping = (now, now + braking + STOP_REACTION_S)
+        await self._backend.stop()
+        if self.active:
+            self.active.stopped = True
+        self._event("info", "Stopped.")
+
     async def emergency_stop(self) -> None:
         """Always sent, whatever state we believe the machine is in."""
         self._stop_count += 1
-        self._hold = None
+        self._hold = self.freeing = None
         self._stop_action()
         await self._backend.emergency_stop()
 

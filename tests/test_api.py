@@ -105,6 +105,34 @@ def test_starts_the_simulator_runs_a_job_and_stops_the_simulator(core: Core) -> 
         assert response.status_code == 503
 
 
+def test_stop_and_continue(core: Core, client: TestClient) -> None:
+    wait(client, connected=True, job_active=False)
+    assert client.post("/api/job/start", json=JOB).status_code == 204
+    wait(client, job_active=True)
+    with client.websocket_connect("/api/ws") as socket:
+
+        def until(state: str) -> Any:
+            for _ in range(100):
+                message = socket.receive_json()
+                if message["machine"]["state"] == state:
+                    return message
+            raise AssertionError(message["machine"])
+
+        until("running")
+        assert client.post("/api/stop").status_code == 204
+        assert until("paused")["job"]["stopped"]
+        assert client.post("/api/job/resume").status_code == 204
+        until("running")
+        assert client.post("/api/cancel").status_code == 204
+        until("idle")
+        jog = {"distance": {"left_z": 1, "right_z": 1}, "speed": 2, "power": 30}
+        socket.send_json({"type": "hold_free", "jog": jog})
+        while (message := socket.receive_json())["freeing"] != "heating":
+            pass
+        assert message["job"] is None
+        socket.send_json({"type": "release_jog"})
+
+
 def test_errors_are_readable(client: TestClient) -> None:
     response = client.post("/api/job/start", json={**JOB, "cutting": HOT})
     assert response.status_code == 422

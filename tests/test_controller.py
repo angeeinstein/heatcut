@@ -205,3 +205,127 @@ async def test_wanted_overrides_are_sent_until_reported(
     await eventually(lambda: fake.overrides == [79, 110])
     await asyncio.sleep(0.05)
     assert fake.overrides == [79, 110]
+
+
+async def test_cut_goes_on_after_stop(
+    controller: MachineController, fake: FakeController, job: Job
+) -> None:
+    await controller.start_job(job)
+    fake.power = 33
+    await state(controller, MachineState.RUNNING)
+    await controller.stop()
+    await state(controller, MachineState.PAUSED)
+    assert fake.power == 0 and controller.active and controller.active.stopped
+    await eventually(lambda: controller._stopping is None)
+    await controller.resume()
+    await state(controller, MachineState.RUNNING)
+    assert controller.active and not controller.active.stopped
+    assert 0x9F not in fake.realtime
+
+
+async def test_stop_keeps_the_machine_homed_while_it_is_moved_by_hand(
+    controller: MachineController, fake: FakeController
+) -> None:
+    await controller.set_heater_power(20)
+    await controller.jog({Axis.LEFT_X: 10, Axis.RIGHT_X: 10}, 5)
+    await state(controller, MachineState.JOGGING)
+    await controller.stop()
+    await state(controller, MachineState.IDLE)
+    assert fake.power == 0 and fake.homed
+
+
+async def test_stop_that_is_ignored_becomes_an_emergency_stop(
+    controller: MachineController, fake: FakeController, job: Job
+) -> None:
+    now = 0.0
+    controller._clock = lambda: now
+    await controller.start_job(job)
+    await state(controller, MachineState.RUNNING)
+    fake.ignored = {0xC1}
+    await controller.stop()
+    now = 1.0
+    await asyncio.sleep(0.05)
+    assert 0x9F not in fake.realtime
+    now = 2.0
+    await state(controller, MachineState.EMERGENCY_STOP)
+    assert any("did not react to STOP" in e.text for e in controller.events)
+    with pytest.raises(CommandRejected):
+        await controller.resume()
+
+
+async def test_stop_with_a_controller_that_hangs(
+    controller: MachineController, fake: FakeController, job: Job
+) -> None:
+    await controller.start_job(job)
+    await state(controller, MachineState.RUNNING)
+    fake.silent = True
+    await controller.stop()
+    await eventually(lambda: 0x9F in fake.realtime)
+
+
+UP = {Axis.LEFT_Z: 1.0, Axis.RIGHT_Z: 1.0}
+
+
+@pytest.mark.parametrize("homed", [True, False])
+async def test_wire_is_heated_before_it_is_freed(
+    controller: MachineController, fake: FakeController, homed: bool
+) -> None:
+    now = 0.0
+    controller._clock = lambda: now
+    if not homed:
+        fake.state, fake.homed = "Alarm:11", 0
+        await state(controller, MachineState.NOT_HOMED)
+    await controller.hold_free("a", UP, 2, 30)
+    assert fake.power == 30
+    while now < 2.8:
+        now += 0.4
+        await controller.hold_free("a", UP, 2, 30)
+        await asyncio.sleep(0.02)
+    assert fake.state != "Jog"
+    now = 3.1
+    await controller.hold_free("a", UP, 2, 30)
+    await state(controller, MachineState.JOGGING)
+    assert fake.lines[-1].startswith("$J=G91 G21 ") and "F169.71" in fake.lines[-1]
+    await controller.release_jog("a")
+    await state(controller, MachineState.IDLE if homed else MachineState.NOT_HOMED)
+    now = 9.0  # and it does not stay hot
+    await asyncio.sleep(0.05)
+    now = 15.0
+    await eventually(lambda: fake.power == 0)
+
+
+async def test_freeing_ends_with_the_button_or_stop(
+    controller: MachineController, fake: FakeController
+) -> None:
+    now = 0.0
+    controller._clock = lambda: now
+    await controller.hold_free("a", UP, 2, 30)
+    await controller.release_jog("a")
+    now = 3.1
+    await asyncio.sleep(0.05)
+    assert not any(line.startswith("$J") for line in fake.lines)
+    await controller.hold_free("a", UP, 2, 30)
+    await controller.stop()
+    now = 7.0
+    await asyncio.sleep(0.05)
+    assert fake.power == 0 and not any(line.startswith("$J") for line in fake.lines)
+
+
+async def test_freeing_before_homing_is_careful(
+    controller: MachineController, fake: FakeController
+) -> None:
+    now = 0.0
+    controller._clock = lambda: now
+    fake.state, fake.homed = "Alarm:11", 0
+    await state(controller, MachineState.NOT_HOMED)
+    with pytest.raises(CommandRejected, match="together"):
+        await controller.hold_free("a", {Axis.LEFT_Z: 1}, 2, 30)
+    down = {Axis.LEFT_Z: -1.0, Axis.RIGHT_Z: -1.0}
+    await controller.hold_free("a", down, 2, 30)
+    now = 3.1
+    await controller.hold_free("a", down, 2, 30)
+    await state(controller, MachineState.JOGGING)
+    fake.pins = "Z"
+    await state(controller, MachineState.NOT_HOMED)
+    with pytest.raises(CommandRejected, match="at its end"):
+        await controller.hold_free("a", down, 2, 30)

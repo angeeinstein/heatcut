@@ -534,3 +534,23 @@ Owner's wish: guide through the test like through Prepare. It uses the same step
 - A drawing of the block shows where each numbered strip lies, because they look alike.
 - The settings are worked out when Save is opened, next to those that were saved until now.
 - What was measured belongs to one plan. Another scrap size that changes the strips clears it.
+
+## 2027-01-02: STOP holds the machine, and a cut can go on
+
+Owner's wish: a stopped cut should not ruin the block. For real emergencies there is the emergency stop
+button at the machine, so STOP on the screen may be gentler. Agreed with the owner.
+
+- STOP brakes along the path, switches the heat off and leaves the motors on. A cut is then paused, with
+  the choice between *Continue*, *Free the wire* and *End the cut*. A normal pause offers the same.
+- It is one new byte of the protocol (0xC1, version 3), not a pause followed by "heat off", because it must do
+  the right thing in every state at once, even if HeatCut's view of the machine is a moment old.
+- If the machine still moves or heats about a second later, HeatCut sends the emergency stop. It also does so
+  if the machine no longer answers. Homing has no known position to keep, so STOP ends it with a reset.
+- After an emergency stop or alarm the position is not certain, so the cut cannot go on.
+- *Free the wire*: while an arrow is held, the wire is heated for `heater.reheat_time` and then moved, with the speed
+  and power of the cut. Heating and moving are one button, because a cold wire tears and a hot one must not
+  stand still.
+- Homing lowers the wire first, so a wire in the foam has to be freed before homing. Therefore the
+  controller now allows heat and slow moves of both towers together while it is not homed. Only the home
+  switches limit them; at the other ends the user has to watch.
+- The plugin forces grblHAL's setting that keeps the motors on at standstill.

@@ -119,7 +119,14 @@ function FullScreen() {
   );
 }
 
+const freeWire = () => {
+  useStore.setState({ freeWire: true });
+  go('dashboard');
+};
+
 function Banner() {
+  const page = useStore((s) => s.page);
+  const freeing = useStore((s) => s.freeWire);
   const online = useStore((s) => s.online);
   const live = useStore((s) => s.live);
   const updating = useStore((s) => s.update?.state === 'running');
@@ -145,16 +152,26 @@ function Banner() {
   if (machine.state === 'alarm' || machine.state === 'emergency_stop') {
     return (
       <div className="banner crit" role="alert">
-        <span>{machine.state === 'alarm' ? `Alarm: ${machine.message}` : 'Emergency stop. Motion and wire are off.'}</span>
+        <span>{machine.state === 'alarm' ? `Alarm: ${machine.message}` : 'Emergency stop. Motion and wire are off. The position is no longer certain, so a cut cannot go on.'}</span>
         <button className="btn pri" onClick={() => run(() => post('/reset'))}>Reset</button>
       </div>
     );
   }
+  if (machine.state === 'not_homed' && freeing && page === 'dashboard') return null; // homing has to wait
   if (machine.state === 'not_homed') {
     return (
       <div className="banner">
-        <span>The machine does not know where the towers are. Homing moves both towers, so keep the table clear.</span>
+        <span>The machine does not know where the towers are. Homing lowers the wire to the table, so clear it first. If the wire is still in foam, free it before homing.</span>
+        <button className="btn" onClick={freeWire}>Free the wire</button>
         <button className="btn pri" onClick={() => run(() => post('/home'))}>Home now</button>
+      </div>
+    );
+  }
+  if (machine.state === 'paused' && live?.job?.stopped && page !== 'dashboard') {
+    return (
+      <div className="banner" role="status">
+        <span>The cut is stopped. The wire is off and keeps its place.</span>
+        <button className="btn pri" onClick={() => go('dashboard')}>Choose how to go on</button>
       </div>
     );
   }

@@ -233,8 +233,14 @@ def read_program(config: MachineConfig, gcode: str, start: AxisPosition) -> list
     return reader.items
 
 
-def read_jog(config: MachineConfig, text: str, start: AxisPosition) -> Move | None:
-    """Read what follows `$J=`. Returns None if there is nothing to move."""
+def read_jog(
+    config: MachineConfig, text: str, start: AxisPosition, homed: bool = True
+) -> Move | None:
+    """Read what follows `$J=`. Returns None if there is nothing to move.
+
+    Before homing, the positions mean nothing, so limits cannot be checked. Both towers must then
+    move together, which cannot stretch the wire.
+    """
     axes = letters_to_axes(config)
     relative = False
     feed = None
@@ -256,7 +262,14 @@ def read_jog(config: MachineConfig, text: str, start: AxisPosition) -> Move | No
     for axis, value in distances.items():
         target[axis] = value + (start[axis] if relative else 0.0)
     end = AxisPosition(**{axis.value: target[axis] for axis in Axis})
-    check_target(config, end)
+    if homed:
+        check_target(config, end)
+    elif (
+        not relative
+        or abs(distances.get(Axis.LEFT_X, 0) - distances.get(Axis.RIGHT_X, 0)) > 1e-9
+        or abs(distances.get(Axis.LEFT_Z, 0) - distances.get(Axis.RIGHT_Z, 0)) > 1e-9
+    ):
+        raise CommandError(ErrorCode.HOMING_REQUIRED, "home the machine first")
     if path_length(start, end) <= 1e-9:
         return None
     return Move(0, start, end, feed / 60, 0.0)

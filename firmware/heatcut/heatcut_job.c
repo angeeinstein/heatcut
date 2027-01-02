@@ -502,8 +502,15 @@ hc_error_t hc_read_jog (const hc_limits_t *limits, const char *text, const doubl
             length += (jog->target[i] - start[i]) * (jog->target[i] - start[i]);
         }
     }
-    if((error = hc_check_target(limits, jog->target, message)))
-        return error;
+    if(limits->homed) {
+        if((error = hc_check_target(limits, jog->target, message)))
+            return error;
+    // Both towers moving together cannot stretch the wire, wherever they are. X and A are the
+    // horizontal axes, Y and Z the vertical ones.
+    } else if(!relative || fabs(distance[0] - distance[3]) > 1e-9 || fabs(distance[1] - distance[2]) > 1e-9) {
+        say(message, "home the machine first");
+        return HC_HOMING_REQUIRED;
+    }
     jog->feed = (float)feed;
     jog->moves = length > 1e-18;
 

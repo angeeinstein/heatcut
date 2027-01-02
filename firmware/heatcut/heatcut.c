@@ -40,7 +40,7 @@
 #endif
 
 #define VERSION "1"
-#define PROTOCOL_LINE "[HEATCUT:2]"
+#define PROTOCOL_LINE "[HEATCUT:3]"
 #define AXES_LINE "[AXS:4:XYZA]"
 
 #define UPLOAD_TIMEOUT 5000         // ms
@@ -153,7 +153,7 @@ static setting_details_t setting_details = {
 static struct {
     volatile bool active;
     volatile bool drop;             // stop and forget the job
-    volatile bool cold;             // the connection was lost: no heat until the job is resumed
+    volatile bool cold;             // STOP or a lost connection: no heat until the job is resumed
     volatile bool reheating;
     volatile bool resume_wanted;
     bool held;                      // was paused since dwell() looked last
@@ -300,6 +300,7 @@ static void get_limits (hc_limits_t *limits)
     limits->max_extension = config.wire_extension;
     limits->max_power = power_limit();
     limits->max_stationary_hot = config.max_stationary_hot;
+    limits->homed = homed();
 }
 
 // --- Heat ---
@@ -549,6 +550,19 @@ static void stop_all (void)
     heat_apply();
 }
 
+// STOP: no heat and no motion, but a job can be resumed
+static void hold_all (void)
+{
+    manual_power = 0.0f;
+    if(job.active) {
+        job.cold = true;
+        job.resume_wanted = false;
+        pause_job();
+    } else if(state_get() == STATE_JOG)
+        system_set_exec_state_flag(EXEC_MOTION_CANCEL);
+    heat_apply();
+}
+
 static void change (volatile int16_t *value, int16_t by)
 {
     if(job.active)
@@ -563,6 +577,10 @@ ISR_CODE static bool ISR_FUNC(on_byte)(uint8_t c)
         case 0xC0:
             link.last = hal.get_elapsed_ticks();
             link.seen = true;
+            return true;
+
+        case 0xC1:
+            hold_all();
             return true;
 
         case CMD_STATUS_REPORT_LEGACY:
@@ -993,6 +1011,18 @@ static hc_error_t require_ready (char *message)
     return HC_OK;
 }
 
+// For a jog or heat by hand, which must also free a wire from the foam before homing: homing lowers it.
+static hc_error_t require_unlocked (char *message)
+{
+    if(!homed() && !job.active && !start_job && !start_homing && !latched_alarm && !being_reset()
+        && !hal.control.get_state().e_stop && state_get() == STATE_ALARM)
+        state_set(STATE_IDLE);      // still reported as not homed
+    if(!homed() && !job.active && !start_job && !start_homing && !latched_alarm && state_get() == STATE_IDLE)
+        return HC_OK;
+
+    return require_ready(message);
+}
+
 static hc_error_t command_home (char *message)
 {
     if(state_get() == STATE_ESTOP || hal.control.get_state().e_stop) {
@@ -1026,7 +1056,7 @@ static hc_error_t command_jog (const char *text, char *message)
     hc_error_t error;
     uint_fast8_t i;
 
-    if((error = require_ready(message)))
+    if((error = require_unlocked(message)))
         return error;
     get_limits(&limits);
     get_position(start);
@@ -1060,7 +1090,7 @@ static hc_error_t command_heater (const char *line, char *message)
     if((error = hc_read_heater(line, &power, message)))
         return error;
     if(!(power == 0.0f && state_get() == STATE_JOG)) {
-        if((error = require_ready(message)))
+        if((error = require_unlocked(message)))
             return error;
         get_limits(&limits);
         if((error = hc_check_power(&limits, power, message)))
@@ -1371,6 +1401,7 @@ static void settings_changed (settings_t *settings, settings_changed_flags_t cha
     settings->status_report.when_homing = On;   // also during homing
     settings->parking.flags.enabled = Off;
     settings->steppers.is_rotary.mask = 0;
+    settings->steppers.idle_lock_time = 255;    // the motors hold, so that a stopped cut can go on
     settings->limits.soft_enabled.mask = 0;     // checked here instead, together with the wire
     settings->homing.flags.enabled = settings->homing.flags.init_lock = On;
     settings->homing.flags.force_set_origin = settings->homing.flags.per_axis_feedrates = On;

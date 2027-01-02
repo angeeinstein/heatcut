@@ -26,7 +26,7 @@ from heatcut.config import MachineConfig
 
 GREETING = "GrblHAL"
 AXIS_ORDER = "XYZA"
-PROTOCOL = "[HEATCUT:2]"
+PROTOCOL = "[HEATCUT:3]"
 ANSWER_TIMEOUT_S = 5.0
 UPLOAD_TIMEOUT_S = 60.0
 GREETING_WAIT_S = 2.5
@@ -43,6 +43,7 @@ STOP = b"\x19"
 JOG_CANCEL = b"\x85"
 EMERGENCY_STOP = b"\x9f"
 HEARTBEAT = b"\xc0"
+HOLD = b"\xc1"
 SPEED_STEPS = {10: b"\x91", -10: b"\x92", 1: b"\x93", -1: b"\x94"}
 POWER_STEPS = {10: b"\x9a", -10: b"\x9b", 1: b"\x9c", -1: b"\x9d"}
 
@@ -394,6 +395,10 @@ class GrblHalBackend(MachineBackend):
     async def cancel(self) -> None:
         # Homing cannot be stopped in a known position, so it needs a full reset.
         self._send(RESET if self._last_state is MachineState.HOMING else STOP)
+
+    async def stop(self) -> None:
+        # Homing cannot be stopped in a known position. After a reset, the other byte does nothing.
+        self._send(RESET + HOLD if self._last_state is MachineState.HOMING else HOLD)
 
     async def set_heater_power(self, power: float) -> None:
         if power > 0:

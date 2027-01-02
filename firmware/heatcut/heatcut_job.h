@@ -47,6 +47,7 @@ typedef struct {
     float max_extension;        // mm the wire may get longer
     float max_power;            // W
     float max_stationary_hot;   // s
+    bool homed;                 // otherwise positions mean nothing, and only some jogs are allowed
 } hc_limits_t;
 
 // The words of one line, in the form that is stored.

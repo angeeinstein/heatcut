@@ -180,6 +180,24 @@ export function HomeButton() {
 
 const HOLD = 0;
 
+/** For a button that moves the machine as long as it is held. */
+export const holdHandlers = (start: () => void) => ({
+  onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start();
+  },
+  onPointerUp: stopHold,
+  onPointerCancel: stopHold,
+  onLostPointerCapture: stopHold,
+  onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  onKeyDown: (e: React.KeyboardEvent) => {
+    if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) start();
+  },
+  onKeyUp: stopHold,
+  onBlur: stopHold,
+});
+
 export function MovePanel() {
   const [towers, setTowers] = useState<'both' | 'left' | 'right'>('both');
   const [step, setStep] = useState(10);
@@ -193,22 +211,7 @@ export function MovePanel() {
   };
 
   const arrow = (name: string, icon: string, direction: 'x' | 'z', sign: 1 | -1) => {
-    const holding = {
-      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-        if (e.button !== 0) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        startHold(jog(direction, sign));
-      },
-      onPointerUp: stopHold,
-      onPointerCancel: stopHold,
-      onLostPointerCapture: stopHold,
-      onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
-      onKeyDown: (e: React.KeyboardEvent) => {
-        if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) startHold(jog(direction, sign));
-      },
-      onKeyUp: stopHold,
-      onBlur: stopHold,
-    };
+    const holding = holdHandlers(() => startHold(jog(direction, sign)));
     return (
       <button
         className="btn" aria-label={name} disabled={!(speed > 0) || (step === HOLD ? !idle && state !== 'jogging' : !idle)}

@@ -83,7 +83,9 @@ The motor on motor 1 is the left tower's horizontal axis (X). The others are mis
 1. Send a small circle from Prepare with the motor running and the multimeter on FAN0.
 2. Pause and resume. Pull the cable in the middle: the motor stops and the voltage goes to 0 V. Plug it in
    again: the job is shown as paused and continues when you press resume.
-3. Let a long job run for an hour, and feel whether driver and motor stay below about 60 °C.
+3. Press STOP in the middle: the motor stops, the voltage goes to 0 V, and the shaft cannot be turned by hand,
+   also a minute later. *Continue* goes on, and the mark on the shaft ends at the same place as without STOP.
+4. Let a long job run for an hour, and feel whether driver and motor stay below about 60 °C.
 
 ## After that
 

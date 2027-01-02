@@ -52,6 +52,7 @@ must therefore not appear in uploaded files; strip comments before uploading.
 | 0x99 | Heater power back to 100 %. Only during a job |
 | 0x9A, 0x9B, 0x9C, 0x9D | Heater power +10, -10, +1, -1 percent, never above the heater's limit |
 | 0xC0 | **HeatCut** heartbeat |
+| 0xC1 | **HeatCut** STOP: heater off at once, whatever `pause_power_fraction` says, and slow down along the path. A job is then paused and can be resumed with `~`; a jog is dropped. Position is kept. Does not end homing |
 
 Both percentages stay within 50 to 150 and start at 100 with every job. The bytes are grblHAL's
 feed and spindle overrides.
@@ -68,15 +69,20 @@ resumes by itself.
 
 | Line | Meaning |
 |---|---|
-| `$I` | Information, including `[AXS:4:XYZA]` and `[HEATCUT:2]` (version of this protocol) |
+| `$I` | Information, including `[AXS:4:XYZA]` and `[HEATCUT:3]` (version of this protocol) |
 | `$H` | Home all axes. Answered when accepted, not when finished |
 | `$X` | Answered with `error:46`: alarms can only be left by reset and homing |
-| `$J=G91 G21 X.. Y.. Z.. A.. F..` | Jog. `G90` is allowed as well. Only when idle and homed |
-| `M3 S<watts>`, `M5` | Heater on and off, by hand, only when idle and homed. `M5` also while jogging |
+| `$J=G91 G21 X.. Y.. Z.. A.. F..` | Jog. `G90` is allowed as well. Only when idle; before homing see below |
+| `M3 S<watts>`, `M5` | Heater on and off, by hand, only when idle, also before homing. `M5` also while jogging |
 | `$HCU=<name>,<lines>,<crc>` | **HeatCut** upload a job, see below |
 | `$F=<name>` | Run the uploaded job. Only when idle and homed |
 
 G-code motion lines sent directly are refused with `error:9`; motion comes from jogs and jobs.
+
+**Before homing** (`Alarm:11`, also after an alarm and its reset) a wire may still be in the foam, and
+homing would pull it down through it. So the heater and jogs work, but only relative jogs (`G91`)
+that move both towers by the same distance, which cannot stretch the wire. Anything else gets `error:46`.
+The position means nothing then, so no travel limit is checked. Afterwards the state is `Alarm:11` again.
 
 **Feed.** As in grblHAL with all axes linear, `F` with `G94` is the speed in mm/min along the
 four-axis path, `sqrt(dX² + dY² + dZ² + dA²) / t`. This is true for jogs as well. With both towers

@@ -51,6 +51,7 @@ export interface StateMessage {
   events: LogEvent[];
   revision: number; // changes when projects, materials or machine values must be loaded again
   action: string | null; // name of the running quick action
+  freeing: 'heating' | 'moving' | null; // while a button to free the wire is held
   job: Progress | null;
   usb: UsbStick[]; // in the computer that runs HeatCut
 }
@@ -69,6 +70,7 @@ export interface Progress {
   time_done: number;
   speed_percent: number;
   power_percent: number;
+  stopped: boolean; // paused by STOP
 }
 
 export type Point = [number, number];

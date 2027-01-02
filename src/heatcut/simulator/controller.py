@@ -36,7 +36,7 @@ from heatcut.simulator.motion import Phase, Run
 from heatcut.simulator.settings import SimulatorSettings
 
 GREETING = "GrblHAL 1.1f ['$' or '$HELP' for help]"
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 _MAX_LINE_LENGTH = 255
 _MAX_JOB_LINES = 500_000
@@ -53,6 +53,7 @@ _STOP = 0x19
 _JOG_CANCEL = 0x85
 _EMERGENCY_STOP = 0x9F
 _HEARTBEAT = 0xC0
+_HOLD = 0xC1
 _SPEED_OVERRIDE = {0x90: None, 0x91: 10, 0x92: -10, 0x93: 1, 0x94: -1}
 _POWER_OVERRIDE = {0x99: None, 0x9A: 10, 0x9B: -10, 0x9C: 1, 0x9D: -1}
 _OVERRIDE_RANGE = (50, 150)
@@ -133,6 +134,8 @@ class _Job:
     dwell: float = 0.0
     power: float = 0.0
     """Power written in the job, also while the heater is off during a pause."""
+    cold: bool = False
+    """No heat at all until the job is resumed, whatever a normal pause keeps."""
     drop_when_stopped: bool = False
 
 
@@ -270,6 +273,8 @@ class Controller:
             self._stop_job()
             self._stop_jog()
             self.heater_power = 0.0
+        elif byte == _HOLD:
+            self._hold_everything()
         elif byte == _JOG_CANCEL:
             self._stop_jog()
         elif byte == _EMERGENCY_STOP:
@@ -309,7 +314,7 @@ class Controller:
         elif upper == "$X":
             raise CommandError(ErrorCode.HOMING_REQUIRED, "reset and home the machine instead")
         elif upper.startswith("$J="):
-            self._require_ready()
+            self._require_ready(homed=False)
             self._start_jog(line[3:])
         elif upper.startswith("$HCU="):
             self._start_upload(line[5:])
@@ -321,8 +326,11 @@ class Controller:
         else:
             self._manual_heater(line)
 
-    def _require_ready(self) -> None:
+    def _require_ready(self, homed: bool = True) -> None:
+        """Without `homed`, it is enough that only homing is missing."""
         if self.state is State.ALARM:
+            if not homed and self.alarm == AlarmCode.HOMING_REQUIRED:
+                return
             if self.alarm == AlarmCode.EMERGENCY_STOP:
                 raise CommandError(ErrorCode.EMERGENCY_STOP, "emergency stop is active")
             raise CommandError(ErrorCode.HOMING_REQUIRED, "home the machine first")
@@ -340,7 +348,7 @@ class Controller:
         if power == 0 and self.state is State.JOGGING:
             self.heater_power = 0.0
             return
-        self._require_ready()
+        self._require_ready(homed=False)
         check_power(self.config, power)
         self.heater_power = power
 
@@ -429,6 +437,8 @@ class Controller:
     def _hot_power(self) -> float:
         """Power for the job with the override, which never exceeds what the heater allows."""
         assert self._job
+        if self._job.cold:
+            return 0.0
         limit = self.config.heater.max_power.value
         return min(self._job.power * self.power_override / 100, limit)
 
@@ -462,7 +472,8 @@ class Controller:
         self.state = State.IDLE
 
     def _start_jog(self, text: str) -> None:
-        move = read_jog(self.config, text, self.position)
+        homed = len(self.homed) == len(Axis)
+        move = read_jog(self.config, text, self.position, homed)
         if move is None:
             return
         run = Run(self.config, [move], self.settings.junction_deviation)
@@ -499,6 +510,7 @@ class Controller:
         if self.state is not State.PAUSED:
             return
         assert self._job
+        self._job.cold = False
         self.heater_power = self._hot_power()
         self._reheat_left = self.config.heater.reheat_time.value if self._job.power else 0.0
         self.state = State.REHEATING
@@ -508,6 +520,14 @@ class Controller:
         path = self._path
         if path:
             path.replace(path.run.plan(path.move, path.distance))
+
+    def _hold_everything(self) -> None:
+        """STOP: no heat and no motion, but a job can be resumed."""
+        self.heater_power = 0.0
+        self._stop_jog()
+        if self._job:
+            self._job.cold = True
+            self._pause()
 
     def _stop_job(self) -> None:
         if self.state not in _JOB_STATES:
@@ -656,7 +676,8 @@ class Controller:
         """The current path has come to its end or to a requested stop."""
         if self.state is State.JOGGING:
             self._path = None
-            self.state = State.IDLE
+            # A jog does not tell where the axes are, so the alarm stays as it was.
+            self.state = State.IDLE if len(self.homed) == len(Axis) else State.ALARM
         elif self.state is State.PAUSING:
             assert self._job
             if self._job.drop_when_stopped:

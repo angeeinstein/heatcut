@@ -9,9 +9,9 @@ export const Icon = ({ path, className = '' }: { path: string; className?: strin
   <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
 );
 
-/** In the top bar, and at the same place in every dialog, because nothing outside of an open dialog can be clicked. */
+/** Brakes and switches the heat off. A cut can go on afterwards. In the top bar, and at the same place in every dialog, because nothing outside of an open dialog can be clicked. */
 export const StopButton = () => (
-  <button type="button" className="btn stopb" onClick={() => run(() => post('/emergency-stop'))}>
+  <button type="button" className="btn stopb" onClick={() => run(() => post('/stop'))}>
     <Icon path={mdiAlertOctagonOutline} />STOP
   </button>
 );

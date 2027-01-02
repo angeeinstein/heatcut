@@ -152,6 +152,13 @@ class MachineBackend(ABC):
         """Stop on the path without losing position and apply `heater.pause_power_fraction`."""
 
     @abstractmethod
+    async def stop(self) -> None:
+        """Brake and turn the heater off completely. Accepted in every state.
+
+        A job is then paused and can be resumed. The position is kept, except during homing.
+        """
+
+    @abstractmethod
     async def resume(self) -> None:
         """Reheat for `heater.reheat_time`, then continue on the same path."""
 

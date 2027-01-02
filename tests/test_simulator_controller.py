@@ -5,6 +5,7 @@ import pytest
 from simulator_client import Client, homed, largest_difference
 
 from heatcut.axes import Axis, AxisPosition
+from heatcut.config import load_machine_config
 from heatcut.simulator.controller import Controller, State
 from heatcut.simulator.errors import AlarmCode
 from heatcut.simulator.examples import rectangle
@@ -60,12 +61,11 @@ def test_switch_that_is_always_on_ends_in_an_alarm(axis: Axis) -> None:
     assert not client.controller.mechanics.wire_broken
 
 
-def test_nothing_moves_before_homing() -> None:
+def test_what_is_refused_before_homing() -> None:
     client = Client()
     assert client.send("$J=G91 X1 F60") == "error:46"
     assert client.upload(rectangle()) == "ok"
     assert client.send("$F=job.nc") == "error:46"
-    assert client.send("M3 S10") == "error:46"
     assert client.send("$X") == "error:46"
 
 
@@ -216,6 +216,80 @@ def test_stop_drops_the_job_but_keeps_the_position() -> None:
     assert 5 < client.controller.position.left_x < 100
 
 
+@pytest.mark.parametrize("when", ["job", "pausing", "paused", "reheating"])
+def test_hold_pauses_without_heat_and_the_job_can_go_on(when: str) -> None:
+    config = load_machine_config()
+    heater = config.heater
+    warm = heater.pause_power_fraction.model_copy(update={"value": 0.5})
+    config = config.model_copy(
+        update={"heater": heater.model_copy(update={"pause_power_fraction": warm})}
+    )
+    undisturbed = homed()
+    undisturbed.start(HOT_JOB)
+    undisturbed.wait_for(State.IDLE)
+
+    client = homed()
+    client.controller.config = config
+    client.start(HOT_JOB)
+    client.wait(5)
+    if when != "job":
+        client.byte("!")
+    if when in ("paused", "reheating"):
+        client.wait_for(State.PAUSED)
+        assert client.controller.heater_power > 0
+    if when == "reheating":
+        client.byte("~")
+        client.wait(1)
+    client.byte(0xC1)
+    assert client.controller.heater_power == 0
+    client.wait_for(State.PAUSED)
+    client.wait(5)
+    assert client.controller.heater_power == 0
+    client.byte("~")
+    client.wait_for(State.RUNNING)
+    assert client.controller.heater_power > 0
+    client.wait_for(State.IDLE)
+    assert largest_difference(client.controller.position, undisturbed.controller.position) < 1e-6
+
+
+def test_hold_stops_a_jog_and_heat_by_hand() -> None:
+    client = homed()
+    client.send("M3 S20")
+    client.send("$J=G91 X100 A100 F600")
+    client.wait(1)
+    client.byte(0xC1)
+    assert client.controller.heater_power == 0
+    client.wait_for(State.IDLE)
+    assert client.controller.position.left_x < 50
+
+
+def test_wire_can_be_freed_before_homing() -> None:
+    client = homed()
+    client.start(HOT_JOB)
+    client.wait(5)
+    client.byte(0x9F)
+    assert client.send("M3 S20") == "error:50"
+    client.byte(0x18)
+    before = client.controller.mechanics.position
+    assert client.send("$J=G91 Z20 F600") == "error:46"  # would stretch the wire
+    assert client.send("$J=G90 Z20 Y20 F600") == "error:46"
+    assert client.send("$F=job.nc") == "error:46"
+    assert client.send("M3 S20") == "ok"
+    assert client.send("$J=G91 Z20 Y20 F600") == "ok"
+    client.wait(1)
+    assert status(client).startswith("<Jog|")
+    client.wait_for(State.ALARM)
+    assert status(client).startswith("<Alarm:11|")
+    after = client.controller.mechanics.position
+    assert after.left_z - before.left_z == pytest.approx(20)
+    assert after.right_z - before.right_z == pytest.approx(20)
+    assert client.controller.heater_power == 20
+    client.wait(3, heartbeat=False)
+    assert client.controller.heater_power == 0
+    client.home()
+    assert client.state is State.IDLE
+
+
 @pytest.mark.parametrize("byte", [0x18, 0x9F])
 @pytest.mark.parametrize("when", ["homing", "jog", "job", "pausing", "paused", "reheating"])
 def test_reset_and_emergency_stop_work_in_every_state(byte: int, when: str) -> None:
@@ -337,7 +411,7 @@ def test_other_lines() -> None:
     client = Client()
     assert client.send("") == "ok"
     assert client.send("$I") == "ok"
-    assert "[HEATCUT:2]" in client.messages
+    assert "[HEATCUT:3]" in client.messages
     assert client.send("$FOO") == "error:3"
     assert client.send("G1 X10") == "error:9"
     assert client.send("$HCU=bad name,3,00000000") == "error:1"
