@@ -326,3 +326,4 @@ fieldset:disabled{opacity:.55}
 .bodies canvas{width:84px;height:60px;flex:none}
 .link{padding:0;background:none;white-space:normal;height:auto!important;text-align:left;font-size:14px!important;font-weight:400!important}
 .link:hover{background:none;text-decoration:underline}
+.hc .pin:focus-visible{outline:0}

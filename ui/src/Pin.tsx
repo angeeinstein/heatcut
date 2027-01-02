@@ -29,6 +29,9 @@ export function LockButton() {
 }
 
 /** Calls `onPin` after the last digit. Works with the keyboard, too. */
+/** Otherwise the dialog focuses its Close button, and Enter after the last digit would close it. */
+const focusFirst = (pad: HTMLElement | null) => pad?.setAttribute('autofocus', '');
+
 function PinPad({ status, wrong, busy, onPin, onType }: {
   status: ReactNode; wrong: boolean; busy: boolean; onPin: (pin: string) => void; onType: () => void;
 }) {
@@ -55,7 +58,7 @@ function PinPad({ status, wrong, busy, onPin, onType }: {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <div className="pin">
+    <div className="pin" ref={focusFirst} tabIndex={-1}>
       <div className="dots" role="img" aria-label={`${pin.length} of ${LENGTH} digits entered`}>
         {Array.from({ length: LENGTH }, (_, i) => <i key={i} className={busy || i < pin.length ? 'on' : ''} />)}
       </div>
